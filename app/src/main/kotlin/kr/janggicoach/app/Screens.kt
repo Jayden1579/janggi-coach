@@ -247,6 +247,7 @@ private fun BoardArea(state: UiState, vm: GameViewModel) {
         hanja = state.settings.hanja,
         onTap = vm::tap,
         modifier = Modifier.fillMaxWidth(),
+        onLand = vm::landed,
     )
     val turn = state.phase == Phase.USER_TURN
     PlayerStrip(board, me, "나", turn, when {
@@ -402,6 +403,11 @@ fun SettingsScreen(state: UiState, vm: GameViewModel) {
                 Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     PieceType.entries.forEach { t -> PieceIcon(Piece(Side.CHO, t), v.hanja, Modifier.size(40.dp)) }
                 }
+            }
+            Group("말 놓는 소리") {
+                Chips(MoveSound.entries, v.sound, { it.label }, vm::setSound)
+                Text("누르면 바로 들려줍니다. 크기는 휴대폰의 미디어 음량을 따릅니다.", Modifier.padding(top = 2.dp),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Group("규칙과 좌표") {
                 Text(

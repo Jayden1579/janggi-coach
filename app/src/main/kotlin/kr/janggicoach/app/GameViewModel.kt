@@ -81,6 +81,7 @@ data class UiState(
 
 class GameViewModel(app: Application) : AndroidViewModel(app) {
     private val engines = getApplication<JanggiApp>().engines
+    private val sounds = getApplication<JanggiApp>().sounds
     private val store = Store(app, getApplication<JanggiApp>().secretBox)
     private val _state = MutableStateFlow(UiState(config = store.config, settings = store.settings, savedGame = store.loadGame()?.let { it.ply > 0 && it.result == null } == true))
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -115,6 +116,15 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     fun setConfig(c: GameConfig) { store.config = c; _state.update { it.copy(config = c) } }
 
     fun setSettings(v: Settings) { store.settings = v; _state.update { it.copy(settings = v) } }
+
+    /** 고른 소리를 바로 들려준다. */
+    fun setSound(v: MoveSound) {
+        setSettings(s.settings.copy(sound = v))
+        landed(taking = false)
+    }
+
+    /** 말이 판에 놓이는 순간 화면이 알려 준다. */
+    fun landed(taking: Boolean) = sounds.play(s.settings.sound, taking)
 
     fun saveKey(key: String) {
         try {

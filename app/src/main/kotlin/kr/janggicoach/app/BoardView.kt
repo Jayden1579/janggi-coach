@@ -31,6 +31,8 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kr.janggicoach.core.Board
 import kr.janggicoach.core.Move
 import kr.janggicoach.core.Piece
@@ -84,10 +86,13 @@ fun BoardView(
     hanja: Boolean,
     onTap: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** 움직이던 말이 놓일 때 부른다. 상대 말을 잡았으면 true */
+    onLand: (Boolean) -> Unit = {},
 ) {
     val measurer = rememberTextMeasurer(cacheSize = 64)
     val fonts = remember { PieceFonts() }
     val tap by rememberUpdatedState(onTap)
+    val land by rememberUpdatedState(onLand)
     val flipped = viewer == Side.HAN
 
     // 마지막으로 둔 기물이 미끄러지듯 움직이게 한다.
@@ -96,7 +101,10 @@ fun BoardView(
     val moving = lastMove?.takeIf { !it.isPass && shown != board && board[it.to] != null && shown[it.from] == board[it.to] }
     LaunchedEffect(board) {
         if (moving != null) {
+            val taking = shown[moving.to] != null
             slide.snapTo(0f)
+            // 움직임의 끝부분은 아주 느려서, 눈에 멈춘 것처럼 보이는 때에 맞춰 소리를 낸다.
+            launch { delay(200); land(taking) }
             slide.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
         }
         shown = board

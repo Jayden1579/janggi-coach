@@ -65,4 +65,5 @@ APK에는 키가 없다. 앱의 설정에서 한 번 넣으면 Android Keystore�
 | --- | --- | --- |
 | 장기 엔진 (`engine/Fairy-Stockfish`, 수정 없음) | [Fairy-Stockfish `fairy_sf_14_0_1_xq`](https://github.com/fairy-stockfish/Fairy-Stockfish/tree/fairy_sf_14_0_1_xq) | GPL-3.0 |
 | 장기 신경망 (`janggi-85de3dae670a.nnue`) | 같은 배포판의 첨부 파일 | 배포판을 따름 |
+| 말 놓는 소리 (`tools/make_move_sounds.py`로 계산해 만듦) | 직접 제작 | GPL-3.0 |
 | 말 글자 (`tools/make_piece_font.py`로 추림) | Noto Serif KR, Noto Sans KR | [OFL-1.1](app/src/main/assets/OFL-1.1.txt) |

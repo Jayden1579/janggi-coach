@@ -65,5 +65,12 @@ class PracticeFlowTest : UiFlowBase() {
         click("판 보기")
         click("메뉴"); rule.onAllNodesWithText("설정").onFirst().performClick(); rule.waitForIdle()
         shot("11_settings")
+
+        val played = org.robolectric.Shadows.shadowOf((rule.activity.application as JanggiApp).sounds.pool)
+        assertTrue("대국 중에 말 놓는 소리가 났다", played.getResourcePlaybacks(MoveSound.CRISP.place).size >= 3)
+        click("묵직하게")
+        assertEquals("고르면 바로 들려준다", 1, played.getResourcePlaybacks(MoveSound.DEEP.place).size)
+        assertEquals(MoveSound.DEEP, state.settings.sound)
+        shot("14_sound")
     }
 }
