@@ -1,5 +1,8 @@
 package kr.janggicoach.core
 
+import kotlin.math.abs
+import kotlin.math.sign
+
 /** 초(楚)가 먼저 두며 판 아래쪽, 한(漢)이 위쪽이다. 엔진에서는 초=white, 한=black. */
 enum class Side {
     CHO, HAN;
@@ -110,6 +113,26 @@ data class Move(val from: Int, val to: Int) {
     val isPass: Boolean get() = from == to
     val uci: String get() = Sq.uci(from) + Sq.uci(to)
     val reversed: Move get() = Move(to, from)
+
+    /** 출발점과 도착점 사이에 지나가는 자리를 순서대로. 마와 상은 곧게 한 칸 간 뒤 대각선으로 간다. */
+    val path: List<Int>
+        get() {
+            var c = Sq.col(from)
+            var r = Sq.row(from)
+            val dc = Sq.col(to) - c
+            val dr = Sq.row(to) - r
+            val out = ArrayList<Int>()
+            if (dc != 0 && dr != 0 && abs(dc) != abs(dr)) {
+                if (abs(dc) > abs(dr)) c += dc.sign else r += dr.sign
+                out += Sq.of(c, r)
+            }
+            while (true) {
+                c += (Sq.col(to) - c).sign
+                r += (Sq.row(to) - r).sign
+                if (Sq.of(c, r) == to) return out
+                out += Sq.of(c, r)
+            }
+        }
 
     companion object {
         private val pattern = Regex("([a-i](?:10|[1-9]))([a-i](?:10|[1-9]))")

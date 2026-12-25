@@ -4,11 +4,11 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.SoundPool
 
-/** 말 놓는 소리. 소리 파일은 tools/make_move_sounds.py로 만든다. */
+/** 말 놓는 소리. 어디서 온 소리인지는 tools/make_move_sounds.py에 적혀 있다. */
 enum class MoveSound(val label: String, val place: Int, val take: Int) {
-    CRISP("또렷하게", R.raw.move_crisp, R.raw.take_crisp),
-    DEEP("묵직하게", R.raw.move_deep, R.raw.take_deep),
-    SOFT("부드럽게", R.raw.move_soft, R.raw.take_soft),
+    REAL("실제 녹음", R.raw.move_real, R.raw.take_real),
+    TAK("탁", R.raw.move_tak, R.raw.take_tak),
+    TTAK("딱", R.raw.move_ttak, R.raw.take_ttak),
     OFF("끔", 0, 0),
 }
 

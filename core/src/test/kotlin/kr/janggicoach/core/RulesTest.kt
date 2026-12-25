@@ -47,6 +47,35 @@ class RulesTest {
         assertFalse("62" in reach(b(k + "45B 53p"), "45"))   // 둘째 멱
     }
 
+    @Test fun `수가 지나가는 자리를 순서대로 알려 준다`() {
+        fun path(m: String) = Move.fromLabels(m).path.map { Sq.label(it) }
+        assertEquals("마는 곧게 한 칸, 대각선 한 칸", listOf("29"), path("2038"))
+        assertEquals(listOf("37"), path("2746"))
+        assertEquals("상은 곧게 한 칸, 대각선 두 칸", listOf("39", "48"), path("3057"))
+        assertEquals(listOf("45", "56"), path("3567"))
+        assertEquals(listOf("16", "15"), path("1714"))
+        assertEquals("궁성 대각선", listOf("59"), path("4068"))
+        assertEquals(emptyList<String>(), path("5756"))
+        assertEquals(emptyList<String>(), path("5959"))
+    }
+
+    @Test fun `마와 상이 지나가는 자리는 규칙의 멱과 같다`() {
+        // 지나가는 자리 하나를 막으면 못 가고, 길 밖의 다른 자리를 막으면 그대로 갈 수 있어야 한다.
+        for (type in "NB") for (from in 0 until Sq.COUNT) {
+            val at = Sq.label(from)
+            if (at == "52" || at == "59") continue
+            val open = b("59K 52k $at$type")
+            for (to in open.reach(from)) {
+                val path = Move(from, to).path
+                assertEquals(if (type == 'N') 1 else 2, path.size)
+                for (sq in 0 until Sq.COUNT) {
+                    if (sq == from || sq == to || open[sq] != null) continue
+                    assertEquals("$type $at→${Sq.label(to)}, ${Sq.label(sq)} 막음", sq !in path, b("59K 52k $at$type ${Sq.label(sq)}p").canReach(from, to))
+                }
+            }
+        }
+    }
+
     @Test fun `궁성 대각선은 이어진 자리에서만 쓴다`() {
         assertTrue(reach(b("59K 52k"), "59").containsAll(listOf("48", "68", "40", "60")))
         assertEquals(listOf("48", "50", "68", "59").sorted().filter { it != "50" }.sorted(), reach(b("58K 52k"), "58"))

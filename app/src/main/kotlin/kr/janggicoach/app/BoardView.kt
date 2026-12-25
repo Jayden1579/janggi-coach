@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -39,10 +40,8 @@ import kr.janggicoach.core.Piece
 import kr.janggicoach.core.PieceType
 import kr.janggicoach.core.Side
 import kr.janggicoach.core.Sq
-import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlin.math.sign
 
 data class Arrow(val move: Move, val color: Color)
 
@@ -62,11 +61,11 @@ object BoardColors {
 }
 
 // 좌표 숫자가 놓이는 왼쪽·아래쪽 여백을 반대쪽보다 넓게 둔다.
-private const val LEFT = 0.82f
+internal const val LEFT = 0.82f
 private const val RIGHT = 0.55f
-private const val TOP = 0.55f
+internal const val TOP = 0.55f
 private const val BOTTOM = 0.82f
-private const val WIDTH = 8 + LEFT + RIGHT
+internal const val WIDTH = 8 + LEFT + RIGHT
 private const val HEIGHT = 9 + TOP + BOTTOM
 const val BOARD_RATIO = WIDTH / HEIGHT
 
@@ -148,7 +147,7 @@ fun BoardView(
         }
         // 화살표가 뛰어넘는 말은 글자가 가려지지 않게 화살표 위에 그린다.
         val ends = arrows.flatMap { listOf(it.move.from, it.move.to) }
-        val jumped = arrows.flatMap { between(it.move) }.filter { it !in ends }
+        val jumped = arrows.flatMap { it.move.path }.filter { it !in ends }
         for (sq in 0 until Sq.COUNT) if (sq !in jumped && sq != moving?.to) piece(sq)
         if (moving != null) {
             val a = at(moving.from)
@@ -163,18 +162,11 @@ fun BoardView(
             else drawRing(p, at(sq), cell, BoardColors.advice)
         }
         for (a in arrows) if (!a.move.isPass) {
-            drawArrow(at(a.move.from), at(a.move.to), a.color, cell, board[a.move.to]?.let { radiusOf(it.type, cell) + cell * 0.03f } ?: 0f)
+            val route = (listOf(a.move.from) + a.move.path + a.move.to).map(::at)
+            drawArrow(route, a.color, cell, board[a.move.to]?.let { radiusOf(it.type, cell) + cell * 0.03f } ?: 0f)
         }
         for (sq in jumped) if (sq != moving?.to) piece(sq)
     }
-}
-
-/** 가로·세로로 곧게 가는 수가 지나가는 자리 */
-private fun between(m: Move): List<Int> {
-    val dc = Sq.col(m.to) - Sq.col(m.from)
-    val dr = Sq.row(m.to) - Sq.row(m.from)
-    if (dc != 0 && dr != 0) return emptyList()
-    return (1 until maxOf(abs(dc), abs(dr))).map { Sq.of(Sq.col(m.from) + dc.sign * it, Sq.row(m.from) + dr.sign * it) }
 }
 
 private fun DrawScope.drawBoardLines(cell: Float, at: (Int) -> Offset) {
@@ -258,19 +250,26 @@ fun PieceIcon(piece: Piece, hanja: Boolean, modifier: Modifier = Modifier) {
     Canvas(modifier) { drawPiece(piece, center, size.minDimension, measurer, fonts, hanja, null) }
 }
 
-/** [gap]은 화살촉이 도착점에서 떨어질 거리. 잡는 말의 글자를 가리지 않게 말 가장자리에서 멈춘다. */
-private fun DrawScope.drawArrow(from: Offset, to: Offset, color: Color, cell: Float, gap: Float) {
-    val d = to - from
-    val len = hypot(d.x, d.y)
-    if (len < 1f) return
-    val u = Offset(d.x / len, d.y / len)
+/**
+ * [route]의 자리들을 차례로 잇는 화살표. 마와 상은 가는 길대로 한 번 꺾인다.
+ * [gap]은 화살촉이 도착점에서 떨어질 거리. 잡는 말의 글자를 가리지 않게 말 가장자리에서 멈춘다.
+ */
+private fun DrawScope.drawArrow(route: List<Offset>, color: Color, cell: Float, gap: Float) {
+    fun direction(a: Offset, b: Offset) = (b - a).let { it / hypot(it.x, it.y) }
+    val u = direction(route[route.size - 2], route.last())
     val n = Offset(-u.y, u.x)
     val head = cell * 0.28f
-    val start = from + u * (cell * 0.34f)
-    val tip = to - u * gap.coerceAtMost(len - cell * 0.66f).coerceAtLeast(0f)
+    val start = route[0] + direction(route[0], route[1]) * (cell * 0.34f)
+    // 한 칸짜리 수는 화살표가 너무 짧아지지 않게 말 쪽으로 조금 더 들어간다.
+    val tip = route.last() - u * (if (route.size == 2) minOf(gap, cell * 0.34f) else gap)
     val neck = tip - u * head
     val c = color.copy(alpha = 0.8f)
-    drawLine(c, start, neck, cell * 0.085f, StrokeCap.Round)
+    // 꺾이는 곳이 겹쳐서 진해지지 않도록 한 줄로 이어 그린다.
+    drawPath(Path().apply {
+        moveTo(start.x, start.y)
+        for (p in route.subList(1, route.size - 1)) lineTo(p.x, p.y)
+        lineTo(neck.x, neck.y)
+    }, c, style = Stroke(cell * 0.085f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     drawPath(Path().apply {
         moveTo(tip.x, tip.y)
         lineTo(neck.x + n.x * head * 0.55f, neck.y + n.y * head * 0.55f)

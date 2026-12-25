@@ -7,20 +7,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import kr.janggicoach.core.Board
 import kr.janggicoach.core.Game
 import kr.janggicoach.core.Move
 import kr.janggicoach.core.Setup
 import kr.janggicoach.core.Side
 import kr.janggicoach.core.Sq
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import kotlin.math.abs
 
 /** 엔진 없이 장기판만 그려서 모양을 확인한다. */
 @RunWith(RobolectricTestRunner::class)
@@ -43,11 +49,43 @@ class BoardLookTest {
                 }
             }
         }
+        shot("0_board")
+    }
+
+    private fun shot(name: String): Bitmap {
         rule.waitForIdle()
         val view = rule.activity.window.decorView
         val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
-        File(System.getProperty("shots")!!, "0_board.png").apply { parentFile!!.mkdirs() }
+        File(System.getProperty("shots")!!, "$name.png").apply { parentFile!!.mkdirs() }
             .outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return bmp
+    }
+
+    @Test fun `마와 상의 화살표는 가는 길을 따라 꺾인다`() {
+        val board = Board.fromFen("4k4/1B7/9/9/2N6/4r1n2/8r/9/9/1N2K1B2")
+        val arrows = listOf("3556", "2038", "2254", "7097", "7664").map { Arrow(Move.fromLabels(it), if (it == "7664") BoardColors.threat else BoardColors.advice) }
+        for (a in arrows) assertTrue("${a.move} 규칙에 맞는 수", board.canReach(a.move.from, a.move.to))
+        val viewer = mutableStateOf(Side.CHO)
+        rule.setContent { BoardView(board, viewer.value, null, null, emptyList(), emptyList(), arrows, true, {}, Modifier.fillMaxWidth()) }
+        for (side in Side.entries) {
+            rule.runOnUiThread { viewer.value = side }
+            val bmp = shot("0_arrows_${side.name.lowercase()}")
+            val cell = bmp.width / WIDTH
+            fun colored(col: Float, row: Float, want: Color): Boolean {
+                val c = if (side == Side.HAN) 8 - col else col
+                val r = if (side == Side.HAN) 9 - row else row
+                val got = Color(bmp.getPixel(((LEFT + c) * cell).toInt(), ((TOP + r) * cell).toInt()))
+                return abs(got.red - want.red) + abs(got.green - want.green) + abs(got.blue - want.blue) < 0.6f
+            }
+            for (a in arrows) {
+                fun c(sq: Int) = Sq.col(sq).toFloat()
+                fun r(sq: Int) = Sq.row(sq).toFloat()
+                val corner = a.move.path.first()
+                assertTrue("${side.label}: ${a.move.uci} 화살표가 꺾이는 자리를 지난다", colored(c(corner), r(corner), a.color))
+                val (from, to) = a.move
+                assertFalse("${side.label}: ${a.move.uci} 곧장 가로지르지 않는다", colored(c(from) + (c(to) - c(from)) * .4f, r(from) + (r(to) - r(from)) * .4f, a.color))
+            }
+        }
     }
 }

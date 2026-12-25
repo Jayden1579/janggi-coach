@@ -34,7 +34,7 @@ data class Settings(
     val hasKey: Boolean = false,
     val model: CoachModel = CoachModel.STANDARD,
     val hanja: Boolean = true,
-    val sound: MoveSound = MoveSound.CRISP,
+    val sound: MoveSound = MoveSound.REAL,
 )
 
 private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
@@ -48,7 +48,7 @@ class Store(context: Context, private val secret: SecretBox) {
             hasKey = prefs.contains("key"),
             model = enumOr(prefs.getString("model", null), CoachModel.STANDARD),
             hanja = prefs.getBoolean("hanja", true),
-            sound = enumOr(prefs.getString("sound", null), MoveSound.CRISP),
+            sound = enumOr(prefs.getString("sound", null), MoveSound.REAL),
         )
         set(v) = prefs.edit().putString("model", v.model.name).putBoolean("hanja", v.hanja).putString("sound", v.sound.name).apply()
 

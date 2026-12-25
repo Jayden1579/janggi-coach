@@ -418,7 +418,7 @@ fun SettingsScreen(state: UiState, vm: GameViewModel) {
             }
             Group("정보") {
                 Text(
-                    "앱 소스: ${UpdateClient.REPOSITORY} (GPL-3.0)\n장기 엔진: Fairy-Stockfish 14.0.1 XQ (GPL-3.0)\n말 글꼴: Noto Serif KR, Noto Sans KR (OFL-1.1)",
+                    "앱 소스: ${UpdateClient.REPOSITORY} (GPL-3.0)\n장기 엔진: Fairy-Stockfish 14.0.1 XQ (GPL-3.0)\n말 글꼴: Noto Serif KR, Noto Sans KR (OFL-1.1)\n말 놓는 소리: taure의 녹음(CC0)을 MerciHanrim/janggi에서 가져옴, 탁은 pum005/hansu-janggi (GPL-3.0), 딱은 nakyung123/janggi-frontend (GPL-3.0)",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 TextButton(onClick = { vm.open(Screen.LICENSE) }, contentPadding = PaddingValues(0.dp)) { Text("오픈소스 라이선스 보기") }
