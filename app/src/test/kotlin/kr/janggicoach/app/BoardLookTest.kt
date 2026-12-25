@@ -10,7 +10,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.dp
 import kr.janggicoach.core.Board
 import kr.janggicoach.core.Game
@@ -18,7 +21,10 @@ import kr.janggicoach.core.Move
 import kr.janggicoach.core.Setup
 import kr.janggicoach.core.Side
 import kr.janggicoach.core.Sq
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,6 +66,33 @@ class BoardLookTest {
         File(System.getProperty("shots")!!, "$name.png").apply { parentFile!!.mkdirs() }
             .outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         return bmp
+    }
+
+    @Test fun `장군일 때만 알림을 그린다`() {
+        val start = Game.from(Board.fromFen("rnba1abnr/4k4/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/4K4/RNBA1ABNR"), Side.CHO)
+        val quiet = start.play(move("57", "47"))
+        val game = mutableStateOf(start)
+        rule.setContent { BoardView(game.value.board, Side.HAN, game.value.lastMove, null, emptyList(), emptyList(), emptyList(), true, {}, Modifier.fillMaxWidth()) }
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        fun called() = rule.onNodeWithContentDescription("장기판", substring = true).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
+        fun show(g: Game) { rule.runOnUiThread { game.value = g }; rule.waitForIdle(); rule.mainClock.advanceTimeByFrame(); rule.waitForIdle() }
+        show(quiet); repeat(8) { rule.mainClock.advanceTimeBy(100); assertNull("장군이 아니면 뜨지 않는다", called()) }
+
+        // 한의 차가 초의 궁에 장군을 부른다.
+        val before = Game.from(Board.fromFen("rnba1ab1r/4k4/1c5c1/p1p3p1p/4n4/r8/P1P3P1P/1C5C1/4K4/RNBA1ABNR"), Side.HAN)
+        show(before); rule.mainClock.advanceTimeBy(500)
+        assertTrue(before.board.isLegal(move("16", "56"), Side.HAN))
+        val check = before.play(move("16", "56"))
+        show(check)
+        var waited = 0
+        while (called() == null) { rule.mainClock.advanceTimeByFrame(); waited += 16; assertTrue("말이 놓이면 곧 떠야 한다", waited < 500) }
+        assertTrue("말이 놓이기 전에 떴다: ${waited}ms", waited > 240)
+        assertEquals("초 진영이 장군을 받음", called())
+        for ((i, t) in listOf(50L, 60L, 140L, 450L, 450L).withIndex()) { rule.mainClock.advanceTimeBy(t); assertNotNull("$i", called()); shot("0_check_$i") }
+        // 알림이 끝나기 전에 무르면 바로 사라진다.
+        show(before); rule.mainClock.advanceTimeBy(50)
+        assertNull(called())
     }
 
     @Test fun `마와 상의 화살표는 가는 길을 따라 꺾인다`() {

@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -36,12 +37,15 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -66,10 +71,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kr.janggicoach.core.Board
 import kr.janggicoach.core.CoachModel
 import kr.janggicoach.core.Difficulty
+import kr.janggicoach.core.EndReason
 import kr.janggicoach.core.Grade
 import kr.janggicoach.core.HAN_BONUS
 import kr.janggicoach.core.Move
@@ -165,6 +172,11 @@ fun GameScreen(state: UiState, vm: GameViewModel) {
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         TopBar("${state.active.difficulty.label} 상대 · ${state.active.mode.label}", onBack = { vm.back() }) {
+            val on = state.settings.soundOn
+            IconButton(onClick = vm::toggleSound) {
+                Icon(painterResource(if (on) R.drawable.ic_sound_on else R.drawable.ic_sound_off), if (on) "소리 끄기" else "소리 켜기",
+                    tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Box {
                 TextButton(onClick = { menu = true }) { Text("메뉴") }
                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
@@ -207,7 +219,10 @@ fun GameScreen(state: UiState, vm: GameViewModel) {
     }
 
     val r = state.result
-    if (r != null && !state.resultDismissed) {
+    // 외통이면 마지막 수와 장군 알림이 다 보인 뒤에 결과를 띄운다.
+    var showResult by remember(r) { mutableStateOf(r?.reason != EndReason.CHECKMATE) }
+    LaunchedEffect(r) { delay(CHECK_CALL_MS + 300L); showResult = true }
+    if (r != null && showResult && !state.resultDismissed) {
         val cho = g.board.points(Side.CHO)
         val han = g.board.points(Side.HAN) + HAN_BONUS
         AlertDialog(
@@ -405,8 +420,15 @@ fun SettingsScreen(state: UiState, vm: GameViewModel) {
                 }
             }
             Group("말 놓는 소리") {
-                Chips(MoveSound.entries, v.sound, { it.label }, vm::setSound)
-                Text("누르면 바로 들려줍니다. 크기는 휴대폰의 미디어 음량을 따릅니다.", Modifier.padding(top = 2.dp),
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).toggleable(v.soundOn, role = Role.Switch) { vm.toggleSound() },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("소리 내기", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Switch(v.soundOn, onCheckedChange = null, Modifier.padding(vertical = 8.dp))
+                }
+                if (v.soundOn) Chips(MoveSound.entries, v.sound, { it.label }, vm::setSound)
+                Text(if (v.soundOn) "누르면 바로 들려줍니다. 크기는 휴대폰의 미디어 음량을 따릅니다." else "대국 화면 위쪽의 스피커 버튼으로도 켜고 끌 수 있습니다.", Modifier.padding(top = 2.dp),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Group("규칙과 좌표") {

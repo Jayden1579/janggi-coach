@@ -2,6 +2,7 @@ package kr.janggicoach.app
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -22,10 +23,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -96,9 +100,13 @@ fun BoardView(
 
     // 마지막으로 둔 기물이 미끄러지듯 움직이게 한다.
     val slide = remember { Animatable(1f) }
+    // 장군을 받은 진영과 알림이 진행된 정도
+    var checked by remember { mutableStateOf<Side?>(null) }
+    val call = remember { Animatable(0f) }
     var shown by remember { mutableStateOf(board) }
     val moving = lastMove?.takeIf { !it.isPass && shown != board && board[it.to] != null && shown[it.from] == board[it.to] }
     LaunchedEffect(board) {
+        checked = null
         if (moving != null) {
             val taking = shown[moving.to] != null
             slide.snapTo(0f)
@@ -107,13 +115,23 @@ fun BoardView(
             slide.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
         }
         shown = board
+        val rival = moving?.let { board[it.to]!!.side.other }
+        if (rival != null && board.inCheck(rival)) {
+            call.snapTo(0f)
+            checked = rival
+            call.animateTo(1f, tween(CHECK_CALL_MS, easing = LinearEasing))
+            checked = null
+        }
     }
     val progress = if (moving != null) slide.value.let { if (it == 1f && shown != board && !slide.isRunning) 0f else it } else 1f
 
     Canvas(
         modifier
             .aspectRatio(BOARD_RATIO)
-            .semantics { contentDescription = "장기판. ${viewer.label} 진영이 아래쪽" }
+            .semantics {
+                contentDescription = "장기판. ${viewer.label} 진영이 아래쪽"
+                checked?.let { stateDescription = "${it.label} 진영이 장군을 받음" }
+            }
             .pointerInput(flipped) {
                 detectTapGestures { p ->
                     val cell = size.width / WIDTH
@@ -166,6 +184,30 @@ fun BoardView(
             drawArrow(route, a.color, cell, board[a.move.to]?.let { radiusOf(it.type, cell) + cell * 0.03f } ?: 0f)
         }
         for (sq in jumped) if (sq != moving?.to) piece(sq)
+        checked?.let { drawCheckCall(call.value * CHECK_CALL_MS, it, at(board.king(it)), cell, measurer, fonts) }
+    }
+}
+
+/** 장군 알림이 보이는 시간 */
+const val CHECK_CALL_MS = 1300
+
+/** 장군을 받은 궁 둘레로 물결이 퍼지고, 판 가운데에 부른 쪽 색으로 "장군!"이 찍혔다가 사라진다. */
+private fun DrawScope.drawCheckCall(ms: Float, checked: Side, king: Offset, cell: Float, measurer: TextMeasurer, fonts: PieceFonts) {
+    val color = if (checked == Side.CHO) BoardColors.han else BoardColors.cho
+    val radius = radiusOf(PieceType.KING, cell)
+    for (i in 0..1) {
+        val t = (ms - i * 380f) / 700f
+        if (t in 0f..1f) drawPath(octagon(king, radius * (1f + 0.9f * t)), color.copy(alpha = 0.85f * (1f - t)), style = Stroke(cell * 0.09f * (1f - 0.5f * t)))
+    }
+    val shown = (ms / 130f).coerceAtMost(1f) * ((CHECK_CALL_MS - ms) / 260f).coerceIn(0f, 1f)
+    val press = 1f - (ms / 190f).coerceAtMost(1f)
+    val em = cell * 2.2f
+    val t = measurer.measure("장군!", TextStyle(fontSize = em.toSp(), fontFamily = fonts.call))
+    val at = center - Offset(t.size.width / 2f, t.size.height / 2f)
+    // 큰 글자가 내려와 찍히는 느낌. 말 위에서도 읽히도록 흰 테두리를 두른다.
+    scale(1f + 0.7f * press * press, center) {
+        drawText(t, BoardColors.face, at, alpha = shown, drawStyle = Stroke(cell * 0.3f, join = StrokeJoin.Round))
+        drawText(t, color, at, alpha = shown, drawStyle = Fill)
     }
 }
 
@@ -217,6 +259,7 @@ private fun radiusOf(type: PieceType, cell: Float) = cell * when (type) {
 private class PieceFonts {
     val hanja = FontFamily(Font(R.font.piece_hanja))
     val hangul = FontFamily(Font(R.font.piece_hangul))
+    val call = FontFamily(Font(R.font.check_call))
 }
 
 private fun DrawScope.drawPiece(p: Piece, center: Offset, cell: Float, measurer: TextMeasurer, fonts: PieceFonts, hanja: Boolean, rim: Color?) {

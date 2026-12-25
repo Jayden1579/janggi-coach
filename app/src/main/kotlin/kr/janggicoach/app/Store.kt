@@ -35,6 +35,7 @@ data class Settings(
     val model: CoachModel = CoachModel.STANDARD,
     val hanja: Boolean = true,
     val sound: MoveSound = MoveSound.REAL,
+    val soundOn: Boolean = true,
 )
 
 private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
@@ -49,8 +50,11 @@ class Store(context: Context, private val secret: SecretBox) {
             model = enumOr(prefs.getString("model", null), CoachModel.STANDARD),
             hanja = prefs.getBoolean("hanja", true),
             sound = enumOr(prefs.getString("sound", null), MoveSound.REAL),
+            // 1.3까지는 끈 상태를 소리 이름 "OFF"로 저장했다.
+            soundOn = prefs.getBoolean("soundOn", prefs.getString("sound", null) != "OFF"),
         )
-        set(v) = prefs.edit().putString("model", v.model.name).putBoolean("hanja", v.hanja).putString("sound", v.sound.name).apply()
+        set(v) = prefs.edit().putString("model", v.model.name).putBoolean("hanja", v.hanja)
+            .putString("sound", v.sound.name).putBoolean("soundOn", v.soundOn).apply()
 
     /** 휴대폰의 보안 저장소 키로 암호화해 저장한다. */
     var apiKey: String?

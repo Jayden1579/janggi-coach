@@ -42,7 +42,7 @@ APK는 `app/build/outputs/apk/release/app-release.apk`에 생긴다. 디버그 �
 3. APK 이름을 `janggi-coach-<버전>.apk`로 바꾸고 태그 `v<버전>`으로 배포판을 만든다. 배포판 설명은 앱의 업데이트 칸에 그대로 보인다.
 
 ```powershell
-gh release create v1.3 janggi-coach-1.3.apk --title "장기 코치 1.3" --notes "바뀐 점"
+gh release create v1.4 janggi-coach-1.4.apk --title "장기 코치 1.4" --notes "바뀐 점"
 ```
 
 엔진을 다시 컴파일하려면 NDK r27c를 설치하고 Git Bash에서 `engine/build_engine.sh`를 실행한다.
@@ -68,4 +68,4 @@ APK에는 키가 없다. 앱의 설정에서 한 번 넣으면 Android Keystore�
 | 말 놓는 소리 "실제 녹음" (앞뒤를 다듬고 크기를 맞춤) | taure의 [Board Game Pieces](https://freesound.org/people/taure/sounds/555190/), [MerciHanrim/janggi](https://github.com/MerciHanrim/janggi)가 자른 파일 | CC0 |
 | 말 놓는 소리 "탁" (`tools/make_move_sounds.py`로 옮김) | [pum005/hansu-janggi](https://github.com/pum005/hansu-janggi)의 `knock()` | GPL-3.0 |
 | 말 놓는 소리 "딱" (`tools/make_move_sounds.py`로 옮김) | [nakyung123/janggi-frontend](https://github.com/nakyung123/janggi-frontend)의 `strike()` | GPL-3.0 |
-| 말 글자 (`tools/make_piece_font.py`로 추림) | Noto Serif KR, Noto Sans KR | [OFL-1.1](app/src/main/assets/OFL-1.1.txt) |
+| 말 글자와 장군 알림 글자 (`tools/make_piece_font.py`로 추림) | Noto Serif KR, Noto Sans KR | [OFL-1.1](app/src/main/assets/OFL-1.1.txt) |

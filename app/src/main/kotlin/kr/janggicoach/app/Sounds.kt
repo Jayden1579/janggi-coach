@@ -9,7 +9,6 @@ enum class MoveSound(val label: String, val place: Int, val take: Int) {
     REAL("실제 녹음", R.raw.move_real, R.raw.take_real),
     TAK("탁", R.raw.move_tak, R.raw.take_tak),
     TTAK("딱", R.raw.move_ttak, R.raw.take_ttak),
-    OFF("끔", 0, 0),
 }
 
 /** 짧은 효과음을 지연 없이 내기 위해 앱을 켤 때 미리 읽어 둔다. 크기는 휴대폰의 미디어 음량을 따른다. */
@@ -24,10 +23,10 @@ class SoundPlayer(context: Context) {
         )
         .build()
 
-    private val ids = MoveSound.entries.filter { it != MoveSound.OFF }.flatMap { listOf(it.place, it.take) }
+    private val ids = MoveSound.entries.flatMap { listOf(it.place, it.take) }
         .associateWith { pool.load(context, it, 1) }
 
     fun play(sound: MoveSound, taking: Boolean) {
-        ids[if (taking) sound.take else sound.place]?.let { pool.play(it, 1f, 1f, 1, 0, 1f) }
+        pool.play(ids.getValue(if (taking) sound.take else sound.place), 1f, 1f, 1, 0, 1f)
     }
 }

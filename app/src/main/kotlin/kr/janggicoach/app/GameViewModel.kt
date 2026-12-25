@@ -124,7 +124,13 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 말이 판에 놓이는 순간 화면이 알려 준다. */
-    fun landed(taking: Boolean) = sounds.play(s.settings.sound, taking)
+    fun landed(taking: Boolean) { if (s.settings.soundOn) sounds.play(s.settings.sound, taking) }
+
+    /** 소리를 켜고 끈다. 켤 때는 켜진 것을 알 수 있게 한 번 들려준다. */
+    fun toggleSound() {
+        setSettings(s.settings.copy(soundOn = !s.settings.soundOn))
+        landed(taking = false)
+    }
 
     fun saveKey(key: String) {
         try {

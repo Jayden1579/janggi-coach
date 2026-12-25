@@ -47,13 +47,25 @@ class SoundTest {
     @Test fun `고른 소리를 낸다`() {
         val player = SoundPlayer(rule.activity)
         val pool = shadowOf(player.pool)
-        for (s in MoveSound.entries - MoveSound.OFF) for (r in listOf(s.place, s.take)) {
+        for (s in MoveSound.entries) for (r in listOf(s.place, s.take)) {
             assertFalse(pool.wasResourcePlayed(r))
             pool.notifyResourceLoaded(r, true)
             player.play(s, taking = r == s.take)
             assertTrue("${s.label} 소리가 나야 한다", pool.wasResourcePlayed(r))
         }
-        player.play(MoveSound.OFF, taking = false)
-        assertEquals(6, MoveSound.entries.filter { it != MoveSound.OFF }.sumOf { pool.getResourcePlaybacks(it.place).size + pool.getResourcePlaybacks(it.take).size })
+        assertEquals(6, MoveSound.entries.sumOf { pool.getResourcePlaybacks(it.place).size + pool.getResourcePlaybacks(it.take).size })
+    }
+
+    @Test fun `예전 버전에서 꺼 둔 소리는 업데이트해도 꺼져 있다`() {
+        val prefs = rule.activity.getSharedPreferences("janggi", android.content.Context.MODE_PRIVATE)
+        val store = Store(rule.activity, KeystoreBox())
+        assertTrue("처음에는 켜져 있다", store.settings.soundOn)
+        prefs.edit().putString("sound", "OFF").commit()
+        assertFalse(store.settings.soundOn)
+        prefs.edit().putString("sound", "TAK").commit()
+        assertTrue(store.settings.soundOn)
+        store.settings = store.settings.copy(soundOn = false)
+        assertFalse(store.settings.soundOn)
+        assertEquals("꺼도 골라 둔 소리는 기억한다", MoveSound.TAK, store.settings.sound)
     }
 }
