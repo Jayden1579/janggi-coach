@@ -1,0 +1,272 @@
+package kr.janggicoach.app
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
+import kr.janggicoach.core.Board
+import kr.janggicoach.core.Move
+import kr.janggicoach.core.Piece
+import kr.janggicoach.core.PieceType
+import kr.janggicoach.core.Side
+import kr.janggicoach.core.Sq
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlin.math.sign
+
+data class Arrow(val move: Move, val color: Color)
+
+object BoardColors {
+    val board = Color(0xFFEFDBB2)
+    val line = Color(0xFFA98A5B)
+    val label = Color(0xFF8C7044)
+    val face = Color(0xFFFFFFFF)
+    val rim = Color(0xFFD5CEC2)
+    val shadow = Color(0x24503A14)
+    val cho = Color(0xFF1B4B9B)
+    val han = Color(0xFFCB2B2B)
+    val threat = Color(0xFFE5484D)
+    val advice = Color(0xFF2B7DE9)
+    val focus = Color(0xFFF2A516)
+    val last = Color(0xFF7D6134)
+}
+
+// 좌표 숫자가 놓이는 왼쪽·아래쪽 여백을 반대쪽보다 넓게 둔다.
+private const val LEFT = 0.82f
+private const val RIGHT = 0.55f
+private const val TOP = 0.55f
+private const val BOTTOM = 0.82f
+private const val WIDTH = 8 + LEFT + RIGHT
+private const val HEIGHT = 9 + TOP + BOTTOM
+const val BOARD_RATIO = WIDTH / HEIGHT
+
+/**
+ * 장기판. [viewer] 진영이 항상 아래쪽에 온다.
+ * 한으로 둘 때는 판을 180도 돌리므로 좌표 숫자도 함께 돌아간다.
+ */
+@Composable
+fun BoardView(
+    board: Board,
+    viewer: Side,
+    lastMove: Move?,
+    selected: Int?,
+    targets: List<Int>,
+    highlights: List<Int>,
+    arrows: List<Arrow>,
+    hanja: Boolean,
+    onTap: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val measurer = rememberTextMeasurer(cacheSize = 64)
+    val fonts = remember { PieceFonts() }
+    val tap by rememberUpdatedState(onTap)
+    val flipped = viewer == Side.HAN
+
+    // 마지막으로 둔 기물이 미끄러지듯 움직이게 한다.
+    val slide = remember { Animatable(1f) }
+    var shown by remember { mutableStateOf(board) }
+    val moving = lastMove?.takeIf { !it.isPass && shown != board && board[it.to] != null && shown[it.from] == board[it.to] }
+    LaunchedEffect(board) {
+        if (moving != null) {
+            slide.snapTo(0f)
+            slide.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+        }
+        shown = board
+    }
+    val progress = if (moving != null) slide.value.let { if (it == 1f && shown != board && !slide.isRunning) 0f else it } else 1f
+
+    Canvas(
+        modifier
+            .aspectRatio(BOARD_RATIO)
+            .semantics { contentDescription = "장기판. ${viewer.label} 진영이 아래쪽" }
+            .pointerInput(flipped) {
+                detectTapGestures { p ->
+                    val cell = size.width / WIDTH
+                    val c = ((p.x / cell) - LEFT).roundToInt()
+                    val r = ((p.y / cell) - TOP).roundToInt()
+                    if (Sq.valid(c, r)) tap(if (flipped) Sq.of(8 - c, 9 - r) else Sq.of(c, r))
+                }
+            }
+    ) {
+        val cell = size.width / WIDTH
+        fun at(sq: Int): Offset {
+            val c = if (flipped) 8 - Sq.col(sq) else Sq.col(sq)
+            val r = if (flipped) 9 - Sq.row(sq) else Sq.row(sq)
+            return Offset((LEFT + c) * cell, (TOP + r) * cell)
+        }
+
+        drawBoardLines(cell, ::at)
+        drawLabels(cell, measurer, ::at, flipped)
+
+        val last = lastMove?.takeIf { !it.isPass }
+        last?.let { drawCircle(BoardColors.last.copy(alpha = 0.45f), cell * 0.10f, at(it.from)) }
+
+        fun piece(sq: Int) {
+            val p = board[sq] ?: return
+            val rim = when (sq) {
+                selected -> BoardColors.advice
+                last?.to -> BoardColors.last
+                else -> null
+            }
+            drawPiece(p, at(sq), cell, measurer, fonts, hanja, rim)
+        }
+        // 화살표가 뛰어넘는 말은 글자가 가려지지 않게 화살표 위에 그린다.
+        val ends = arrows.flatMap { listOf(it.move.from, it.move.to) }
+        val jumped = arrows.flatMap { between(it.move) }.filter { it !in ends }
+        for (sq in 0 until Sq.COUNT) if (sq !in jumped && sq != moving?.to) piece(sq)
+        if (moving != null) {
+            val a = at(moving.from)
+            val b = at(moving.to)
+            drawPiece(board[moving.to]!!, a + (b - a) * progress, cell, measurer, fonts, hanja, BoardColors.last)
+        }
+
+        for (sq in highlights) board[sq]?.let { drawRing(it, at(sq), cell, BoardColors.focus) }
+        for (sq in targets) {
+            val p = board[sq]
+            if (p == null) drawCircle(BoardColors.advice.copy(alpha = 0.55f), cell * 0.10f, at(sq))
+            else drawRing(p, at(sq), cell, BoardColors.advice)
+        }
+        for (a in arrows) if (!a.move.isPass) {
+            drawArrow(at(a.move.from), at(a.move.to), a.color, cell, board[a.move.to]?.let { radiusOf(it.type, cell) + cell * 0.03f } ?: 0f)
+        }
+        for (sq in jumped) if (sq != moving?.to) piece(sq)
+    }
+}
+
+/** 가로·세로로 곧게 가는 수가 지나가는 자리 */
+private fun between(m: Move): List<Int> {
+    val dc = Sq.col(m.to) - Sq.col(m.from)
+    val dr = Sq.row(m.to) - Sq.row(m.from)
+    if (dc != 0 && dr != 0) return emptyList()
+    return (1 until maxOf(abs(dc), abs(dr))).map { Sq.of(Sq.col(m.from) + dc.sign * it, Sq.row(m.from) + dr.sign * it) }
+}
+
+private fun DrawScope.drawBoardLines(cell: Float, at: (Int) -> Offset) {
+    drawRoundRect(BoardColors.board, size = size, cornerRadius = CornerRadius(cell * 0.12f))
+    val w = cell * 0.02f
+    for (r in 0..9) drawLine(BoardColors.line, at(Sq.of(0, r)), at(Sq.of(8, r)), w)
+    for (c in 0..8) drawLine(BoardColors.line, at(Sq.of(c, 0)), at(Sq.of(c, 9)), w)
+    for (top in intArrayOf(0, 7)) {
+        drawLine(BoardColors.line, at(Sq.of(3, top)), at(Sq.of(5, top + 2)), w)
+        drawLine(BoardColors.line, at(Sq.of(5, top)), at(Sq.of(3, top + 2)), w)
+    }
+}
+
+private fun DrawScope.drawLabels(cell: Float, measurer: TextMeasurer, at: (Int) -> Offset, flipped: Boolean) {
+    val style = TextStyle(color = BoardColors.label, fontSize = (cell * 0.25f).toSp())
+    fun put(text: String, center: Offset) {
+        val t = measurer.measure(text, style)
+        drawText(t, topLeft = center - Offset(t.size.width / 2f, t.size.height / 2f))
+    }
+    for (c in 0..8) put("${c + 1}", Offset(at(Sq.of(c, 0)).x, size.height - cell * 0.17f))
+    for (r in 0..9) put("${(r + 1) % 10}", Offset(cell * 0.17f, at(Sq.of(if (flipped) 8 else 0, r)).y))
+}
+
+/** 모서리를 살짝 둥글린 정팔각형 */
+private fun octagon(center: Offset, radius: Float): Path {
+    val k = radius * 0.4142f
+    val corners = listOf(-k to -radius, k to -radius, radius to -k, radius to k, k to radius, -k to radius, -radius to k, -radius to -k)
+        .map { (x, y) -> center + Offset(x, y) }
+    return Path().apply {
+        for (i in corners.indices) {
+            val c = corners[i]
+            val from = c + (corners[(i + 7) % 8] - c) * 0.16f
+            val to = c + (corners[(i + 1) % 8] - c) * 0.16f
+            if (i == 0) moveTo(from.x, from.y) else lineTo(from.x, from.y)
+            quadraticTo(c.x, c.y, to.x, to.y)
+        }
+        close()
+    }
+}
+
+private fun radiusOf(type: PieceType, cell: Float) = cell * when (type) {
+    PieceType.KING -> 0.47f
+    PieceType.GUARD, PieceType.SOLDIER -> 0.33f
+    else -> 0.41f
+}
+
+/** 휴대폰에 든 글꼴과 상관없이 말이 똑같이 보이도록 앱에 넣은 글꼴을 쓴다. */
+private class PieceFonts {
+    val hanja = FontFamily(Font(R.font.piece_hanja))
+    val hangul = FontFamily(Font(R.font.piece_hangul))
+}
+
+private fun DrawScope.drawPiece(p: Piece, center: Offset, cell: Float, measurer: TextMeasurer, fonts: PieceFonts, hanja: Boolean, rim: Color?) {
+    val radius = radiusOf(p.type, cell)
+    drawPath(octagon(center + Offset(0f, cell * 0.035f), radius), BoardColors.shadow)
+    val body = octagon(center, radius)
+    drawPath(body, BoardColors.face)
+    drawPath(body, rim ?: BoardColors.rim, style = Stroke(cell * if (rim != null) 0.04f else 0.02f))
+    val em = radius * if (hanja) 1.36f else 1.24f
+    val t = measurer.measure(
+        if (hanja) p.hanja else p.hangul,
+        TextStyle(
+            color = if (p.side == Side.CHO) BoardColors.cho else BoardColors.han,
+            fontSize = em.toSp(),
+            fontFamily = if (hanja) fonts.hanja else fonts.hangul,
+        ),
+    )
+    // 두 글꼴 모두 글자가 기준선 위 0.38em을 중심으로 그려져 있다.
+    drawText(t, topLeft = Offset(center.x - t.size.width / 2f, center.y + em * 0.38f - t.firstBaseline))
+}
+
+/** 말 둘레의 팔각 테두리 */
+private fun DrawScope.drawRing(p: Piece, center: Offset, cell: Float, color: Color) =
+    drawPath(octagon(center, radiusOf(p.type, cell) + cell * 0.045f), color, style = Stroke(cell * 0.055f))
+
+/** 판 밖에서 말 하나만 보여 줄 때 쓴다. */
+@Composable
+fun PieceIcon(piece: Piece, hanja: Boolean, modifier: Modifier = Modifier) {
+    val measurer = rememberTextMeasurer()
+    val fonts = remember { PieceFonts() }
+    Canvas(modifier) { drawPiece(piece, center, size.minDimension, measurer, fonts, hanja, null) }
+}
+
+/** [gap]은 화살촉이 도착점에서 떨어질 거리. 잡는 말의 글자를 가리지 않게 말 가장자리에서 멈춘다. */
+private fun DrawScope.drawArrow(from: Offset, to: Offset, color: Color, cell: Float, gap: Float) {
+    val d = to - from
+    val len = hypot(d.x, d.y)
+    if (len < 1f) return
+    val u = Offset(d.x / len, d.y / len)
+    val n = Offset(-u.y, u.x)
+    val head = cell * 0.28f
+    val start = from + u * (cell * 0.34f)
+    val tip = to - u * gap.coerceAtMost(len - cell * 0.66f).coerceAtLeast(0f)
+    val neck = tip - u * head
+    val c = color.copy(alpha = 0.8f)
+    drawLine(c, start, neck, cell * 0.085f, StrokeCap.Round)
+    drawPath(Path().apply {
+        moveTo(tip.x, tip.y)
+        lineTo(neck.x + n.x * head * 0.55f, neck.y + n.y * head * 0.55f)
+        lineTo(neck.x - n.x * head * 0.55f, neck.y - n.y * head * 0.55f)
+        close()
+    }, c)
+}

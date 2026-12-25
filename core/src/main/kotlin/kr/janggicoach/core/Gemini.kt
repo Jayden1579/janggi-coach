@@ -1,0 +1,159 @@
+package kr.janggicoach.core
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.UnknownHostException
+
+/** 화면에 그대로 보여 줄 수 있는 문구를 담은 오류 */
+class CoachApiException(message: String, val retryable: Boolean = false) : IOException(message)
+
+enum class CoachModel(val id: String, val label: String, val description: String, val thinking: String?) {
+    STANDARD("gemini-4-hydrogen", "표준", "자연스러운 해설 (기본값)", "low"),
+    LITE("gemini-3.5-flash-lite", "절약", "더 빠르고 저렴함. 문장이 단순함", null),
+}
+
+/**
+ * 전술 분석기가 만든 사실(JSON)을 한국어 해설로 다듬는다.
+ * 답이 돌아오면 사실에 없는 좌표나 기물이 섞였는지 검사하고, 섞였으면 한 번 더 시도한 뒤 포기한다.
+ */
+class GeminiCoach(
+    private val apiKey: String,
+    private val model: CoachModel = CoachModel.STANDARD,
+    private val baseUrl: String = DEFAULT_URL,
+) {
+
+    /** 사실만으로 쓴 해설. 검사를 두 번 통과하지 못하면 null이다. */
+    fun explain(report: CoachReport, level: Difficulty): Explanation? {
+        val facts = report.facts.toString()
+        var note = ""
+        repeat(2) {
+            val e = parse(request(systemPrompt(report.kind, level), "사실 JSON:\n$facts$note"))
+            val wrong = FactGuard.violations(facts, (listOf(e.headline) + e.sections).joinToString("\n"))
+            if (wrong.isEmpty()) return e
+            note = "\n\n직전 답에는 JSON에 없는 내용(${wrong.joinToString(", ")})이 있었다. JSON의 좌표와 기물만 써서 다시 쓰라."
+        }
+        return null
+    }
+
+    /** 키와 모델이 실제로 동작하는지 짧게 확인한다. */
+    fun ping() {
+        request("한 단어로만 답하라.", "JSON의 네 칸을 모두 '확인'으로 채워라.")
+    }
+
+    private fun systemPrompt(kind: ReportKind, level: Difficulty): String = buildString {
+        appendLine("너는 한국 장기를 가르치는 다정하고 정확한 코치다. 엔진과 분석 코드가 계산한 사실 JSON을 받아 배우는 사람에게 한국어 존댓말로 설명한다.")
+        appendLine("반드시 지킬 규칙:")
+        appendLine("1. JSON에 적힌 사실만 쓴다. JSON에 없는 수, 기물, 좌표, 위협, 결과를 추측하거나 지어내지 않는다.")
+        appendLine("2. 기물은 JSON과 똑같이 '우리 57 졸', '상대 53 포'처럼 좌표와 이름을 붙여 쓴다. 좌표를 바꾸거나 새로 만들지 않는다.")
+        appendLine("3. 우리 기물과 상대 기물을 뒤바꾸지 않는다. '우리'는 배우는 사람이다.")
+        appendLine("4. JSON 항목 이름, 엔진, 승률 같은 내부 표현은 말하지 않는다. 별표나 샵 같은 서식 기호도 쓰지 않는다.")
+        appendLine("5. 사실을 나열하지 말고 왜 그런지 이어지게 풀어 쓴다. 각 칸은 1~3문장으로 짧게 쓴다.")
+        appendLine("출력 칸:")
+        appendLine("- headline: " + if (kind == ReportKind.RECOMMEND) "추천 수를 권하는 한 문장. 예) \"30 마를 48로 올리세요.\"" else "둔 수의 문제를 짚는 한 문장")
+        kind.sections.forEachIndexed { i, s -> appendLine("- part${i + 1}: $s") }
+        append("배우는 사람의 수준: ${level.label}. ")
+        append(
+            when (level) {
+                Difficulty.BEGINNER -> "장기 용어는 피하고, 꼭 필요하면 바로 뒤에 쉬운 말로 풀이한다. 가장 중요한 이유 하나에 집중한다."
+                Difficulty.ELEMENTARY -> "멱, 포 다리, 합졸 같은 기본 용어는 쓰되 처음 나올 때 짧게 풀이한다."
+                Difficulty.INTERMEDIATE -> "장기 용어를 자연스럽게 쓰고 다음 진행까지 연결해 설명한다."
+                Difficulty.ADVANCED -> "용어를 자유롭게 쓰고 후보수 비교와 예상 진행을 중심으로 간결하게 설명한다."
+            }
+        )
+    }
+
+    private fun request(system: String, user: String): String {
+        val fields = listOf("headline", "part1", "part2", "part3")
+        val schema = JSONObject()
+            .put("type", "OBJECT")
+            .put("properties", JSONObject().apply { fields.forEach { put(it, JSONObject().put("type", "STRING")) } })
+            .put("required", JSONArray(fields))
+            .put("propertyOrdering", JSONArray(fields))
+        val config = JSONObject().put("responseMimeType", "application/json").put("responseSchema", schema)
+        model.thinking?.let { config.put("thinkingConfig", JSONObject().put("thinkingLevel", it)) }
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", user)))))
+            .put("generationConfig", config)
+
+        val conn = URL("$baseUrl/v1beta/models/${model.id}:generateContent").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 30_000
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.setRequestProperty("x-goog-api-key", apiKey)
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = conn.responseCode
+            if (code != 200) {
+                val text = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                throw httpError(code, text)
+            }
+            return conn.inputStream.bufferedReader().use { it.readText() }
+        } catch (e: UnknownHostException) {
+            throw CoachApiException("인터넷에 연결되어 있지 않습니다.", true)
+        } catch (e: SocketTimeoutException) {
+            throw CoachApiException("AI 코치의 응답이 늦어 기본 해설을 보여 드립니다.", true)
+        } catch (e: CoachApiException) {
+            throw e
+        } catch (e: IOException) {
+            throw CoachApiException("AI 코치에 연결하지 못했습니다.", true)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun httpError(code: Int, body: String): CoachApiException = when {
+        code == 401 || code == 403 || body.contains("API_KEY_INVALID") || body.contains("API key not valid") ->
+            CoachApiException("API 키가 올바르지 않습니다. 설정에서 다시 확인해 주세요.")
+        code == 429 -> CoachApiException("사용 한도를 넘었습니다. 잠시 후 다시 시도해 주세요.", true)
+        code == 404 -> CoachApiException("선택한 AI 모델을 쓸 수 없습니다. 설정에서 다른 모델을 골라 주세요.")
+        code >= 500 -> CoachApiException("AI 서버가 잠시 응답하지 않습니다.", true)
+        else -> CoachApiException("AI 코치 요청이 거절되었습니다(오류 $code).")
+    }
+
+    private fun parse(response: String): Explanation = try {
+        val parts = JSONObject(response).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+        val text = (0 until parts.length()).map { parts.getJSONObject(it) }
+            .filterNot { it.optBoolean("thought") }.joinToString("") { it.optString("text") }
+        val o = JSONObject(text)
+        val e = Explanation(
+            o.getString("headline").trim(),
+            listOf(o.getString("part1").trim(), o.getString("part2").trim(), o.getString("part3").trim()),
+            fromAi = true,
+        )
+        if (e.headline.isEmpty() || e.sections.any { it.isEmpty() }) throw JSONException("빈 칸")
+        e
+    } catch (e: JSONException) {
+        throw CoachApiException("AI 코치의 답을 읽지 못했습니다.", true)
+    }
+
+    companion object {
+        const val DEFAULT_URL = "https://generativelanguage.googleapis.com"
+    }
+}
+
+/** LLM의 답이 사실 JSON을 벗어났는지 검사한다. */
+object FactGuard {
+    private const val NAMES = "차|포|마|상(?!대)|사(?!이|용)|졸|병|궁"
+    private val coordinate = Regex("(?<!\\d)([1-9][0-9])(?!\\d)(?!\\s*(?:점|곳|수|개|번째|%|칸))")
+    private val piece = Regex("(?<!\\d)([1-9][0-9])\\s*(?:번\\s*)?(?:자리의\\s*)?($NAMES)")
+    private val sided = Regex("(우리|상대)(?:의|가|는)?\\s*([1-9][0-9])\\s*(?:번\\s*)?(?:자리의\\s*)?($NAMES)")
+
+    fun violations(facts: String, answer: String): List<String> {
+        val coords = coordinate.findAll(facts).map { it.groupValues[1] }.toSet()
+        val pieces = piece.findAll(facts).map { it.groupValues[1] + " " + it.groupValues[2] }.toSet()
+        val sides = sided.findAll(facts).map { "${it.groupValues[1]} ${it.groupValues[2]} ${it.groupValues[3]}" }.toSet()
+        val out = LinkedHashSet<String>()
+        coordinate.findAll(answer).map { it.groupValues[1] }.filterTo(out) { it !in coords }
+        piece.findAll(answer).map { it.groupValues[1] + " " + it.groupValues[2] }.filterTo(out) { it !in pieces }
+        sided.findAll(answer).map { "${it.groupValues[1]} ${it.groupValues[2]} ${it.groupValues[3]}" }.filterTo(out) { it !in sides }
+        return out.toList()
+    }
+}

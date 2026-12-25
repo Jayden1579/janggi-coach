@@ -1,0 +1,133 @@
+package kr.janggicoach.app
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import kr.janggicoach.core.CoachModel
+import kr.janggicoach.core.Difficulty
+import kr.janggicoach.core.Game
+import kr.janggicoach.core.Setup
+import kr.janggicoach.core.Side
+import java.security.GeneralSecurityException
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+enum class LearnMode(val label: String, val description: String) {
+    GUIDED("바로 알려주기", "내 차례마다 추천 수와 이유를 먼저 보여 줍니다."),
+    PRACTICE("먼저 두고 배우기", "직접 둔 뒤, 실수했을 때만 이유와 더 나은 수를 알려 줍니다."),
+}
+
+data class GameConfig(
+    val side: Side = Side.CHO,
+    val difficulty: Difficulty = Difficulty.BEGINNER,
+    val mode: LearnMode = LearnMode.GUIDED,
+    val mySetup: Setup = Setup.MA_SANG_SANG_MA,
+    /** null이면 대국마다 무작위 */
+    val aiSetup: Setup? = null,
+)
+
+data class Settings(
+    val hasKey: Boolean = false,
+    val model: CoachModel = CoachModel.STANDARD,
+    val hanja: Boolean = true,
+)
+
+private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
+    enumValues<T>().firstOrNull { it.name == name } ?: default
+
+class Store(context: Context, private val secret: SecretBox) {
+    private val prefs = context.getSharedPreferences("janggi", Context.MODE_PRIVATE)
+
+    var settings: Settings
+        get() = Settings(
+            hasKey = prefs.contains("key"),
+            model = enumOr(prefs.getString("model", null), CoachModel.STANDARD),
+            hanja = prefs.getBoolean("hanja", true),
+        )
+        set(v) = prefs.edit().putString("model", v.model.name).putBoolean("hanja", v.hanja).apply()
+
+    /** 휴대폰의 보안 저장소 키로 암호화해 저장한다. */
+    var apiKey: String?
+        get() = prefs.getString("key", null)?.let(secret::open)
+        set(v) {
+            if (v.isNullOrBlank()) prefs.edit().remove("key").apply()
+            else prefs.edit().putString("key", secret.seal(v.trim())).apply()
+        }
+
+    var config: GameConfig
+        get() = readConfig("")
+        set(v) = writeConfig("", v)
+
+    /** 저장된 대국을 시작할 때 고른 설정 */
+    var activeConfig: GameConfig
+        get() = readConfig("game.")
+        set(v) = writeConfig("game.", v)
+
+    private fun readConfig(at: String) = GameConfig(
+        side = enumOr(prefs.getString(at + "side", null), Side.CHO),
+        difficulty = enumOr(prefs.getString(at + "difficulty", null), Difficulty.BEGINNER),
+        mode = enumOr(prefs.getString(at + "mode", null), LearnMode.GUIDED),
+        mySetup = enumOr(prefs.getString(at + "mySetup", null), Setup.MA_SANG_SANG_MA),
+        aiSetup = prefs.getString(at + "aiSetup", null)?.let { n -> Setup.entries.firstOrNull { it.name == n } },
+    )
+
+    private fun writeConfig(at: String, v: GameConfig) = prefs.edit()
+        .putString(at + "side", v.side.name).putString(at + "difficulty", v.difficulty.name).putString(at + "mode", v.mode.name)
+        .putString(at + "mySetup", v.mySetup.name).putString(at + "aiSetup", v.aiSetup?.name).apply()
+
+    fun saveGame(g: Game?) {
+        if (g == null) prefs.edit().remove("fen").remove("moves").apply()
+        else prefs.edit().putString("fen", g.startFen).putString("moves", g.moves.joinToString(" ") { it.uci }).apply()
+    }
+
+    fun loadGame(): Game? = prefs.getString("fen", null)?.let { fen ->
+        runCatching { Game.replay(fen, prefs.getString("moves", "")!!.split(' ').filter { it.isNotEmpty() }) }.getOrNull()
+    }
+}
+
+/** API 키를 잠그고 여는 방법. [open]은 열지 못하면 null을 돌려준다. */
+interface SecretBox {
+    @Throws(GeneralSecurityException::class)
+    fun seal(text: String): String
+    fun open(sealed: String): String?
+}
+
+class KeystoreBox : SecretBox {
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(
+                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .build()
+            )
+            generateKey()
+        }
+    }
+
+    override fun seal(text: String): String {
+        val c = Cipher.getInstance(MODE).apply { init(Cipher.ENCRYPT_MODE, key()) }
+        return Base64.encodeToString(c.iv + c.doFinal(text.toByteArray()), Base64.NO_WRAP)
+    }
+
+    override fun open(sealed: String): String? = try {
+        val raw = Base64.decode(sealed, Base64.NO_WRAP)
+        val c = Cipher.getInstance(MODE).apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw, 0, 12)) }
+        String(c.doFinal(raw, 12, raw.size - 12))
+    } catch (e: GeneralSecurityException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+
+    private companion object {
+        const val ALIAS = "janggi_coach_api"
+        const val MODE = "AES/GCM/NoPadding"
+    }
+}

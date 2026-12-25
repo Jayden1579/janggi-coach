@@ -1,0 +1,400 @@
+package kr.janggicoach.app
+
+import android.app.Application
+import android.content.ActivityNotFoundException
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kr.janggicoach.core.Analysis
+import kr.janggicoach.core.Board
+import kr.janggicoach.core.Coach
+import kr.janggicoach.core.CoachApiException
+import kr.janggicoach.core.CoachModel
+import kr.janggicoach.core.CoachReport
+import kr.janggicoach.core.EndReason
+import kr.janggicoach.core.Explanation
+import kr.janggicoach.core.Game
+import kr.janggicoach.core.GameResult
+import kr.janggicoach.core.GeminiCoach
+import kr.janggicoach.core.Grade
+import kr.janggicoach.core.Move
+import kr.janggicoach.core.Release
+import kr.janggicoach.core.Setup
+import kr.janggicoach.core.Side
+import kr.janggicoach.core.UpdateClient
+import java.io.File
+import java.io.IOException
+import java.security.GeneralSecurityException
+
+enum class Screen { SETUP, GAME, SETTINGS, LICENSE }
+
+enum class Phase { USER_TURN, CHECKING, REVIEW, AI_THINKING, OVER }
+
+data class Preview(val board: Board, val move: Move?, val step: Int, val total: Int)
+
+data class UiState(
+    val screen: Screen = Screen.SETUP,
+    /** 첫 화면에서 고르는 다음 대국의 설정 */
+    val config: GameConfig = GameConfig(),
+    /** 지금 두고 있는 대국의 설정. 첫 화면에서 설정을 바꿔도 두던 판에는 영향이 없다. */
+    val active: GameConfig = GameConfig(),
+    val settings: Settings = Settings(),
+    val savedGame: Boolean = false,
+    val game: Game? = null,
+    val result: GameResult? = null,
+    val resultDismissed: Boolean = false,
+    val phase: Phase = Phase.USER_TURN,
+    val selected: Int? = null,
+    val targets: List<Int> = emptyList(),
+    val standing: String? = null,
+    /** 분석이 끝나 힌트를 바로 보여 줄 수 있는가 */
+    val analysed: Boolean = false,
+    /** 먼저 두기 모드에서 힌트를 눌렀지만 분석이 아직 안 끝났을 때 */
+    val hintWanted: Boolean = false,
+    val report: CoachReport? = null,
+    val explanation: Explanation? = null,
+    val explaining: Boolean = false,
+    /** 해설 아래에 작게 띄우는 안내(키 없음, 네트워크 오류 등) */
+    val coachNote: String? = null,
+    val lastGrade: Grade? = null,
+    val preview: Preview? = null,
+    val engineError: String? = null,
+    val keyCheck: String? = null,
+    val keyChecking: Boolean = false,
+    val update: UpdateState = UpdateState.Idle,
+)
+
+class GameViewModel(app: Application) : AndroidViewModel(app) {
+    private val engines = getApplication<JanggiApp>().engines
+    private val store = Store(app, getApplication<JanggiApp>().secretBox)
+    private val _state = MutableStateFlow(UiState(config = store.config, settings = store.settings, savedGame = store.loadGame()?.let { it.ply > 0 && it.result == null } == true))
+    val state: StateFlow<UiState> = _state.asStateFlow()
+
+    /** 개발용 빌드에서 시험 서버를 쓸 때만 바뀐다. */
+    var apiBaseUrl: String = GeminiCoach.DEFAULT_URL
+
+    /** 지금 차례의 흐름(분석, 상대 착수). 새 흐름이 시작되면 이전 것은 취소한다. */
+    private var turnJob: Job? = null
+    private var explainJob: Job? = null
+    private var previewJob: Job? = null
+    private var analysis: Deferred<Analysis>? = null
+
+    private val s get() = _state.value
+    private val coach get() = Coach(engines.coach, s.active.side)
+
+    // ------------------------------------------------------------ 화면 이동
+
+    fun open(screen: Screen) = _state.update { it.copy(screen = screen, keyCheck = null) }
+
+    fun back(): Boolean {
+        val to = when (s.screen) {
+            Screen.LICENSE -> Screen.SETTINGS
+            Screen.SETTINGS -> if (s.game != null) Screen.GAME else Screen.SETUP
+            Screen.GAME -> Screen.SETUP
+            Screen.SETUP -> return false
+        }
+        _state.update { it.copy(screen = to, keyCheck = null, savedGame = it.game?.let { g -> g.ply > 0 && it.result == null } ?: it.savedGame) }
+        return true
+    }
+
+    fun setConfig(c: GameConfig) { store.config = c; _state.update { it.copy(config = c) } }
+
+    fun setSettings(v: Settings) { store.settings = v; _state.update { it.copy(settings = v) } }
+
+    fun saveKey(key: String) {
+        try {
+            store.apiKey = key
+        } catch (e: GeneralSecurityException) {
+            _state.update { it.copy(keyCheck = "이 휴대폰의 보안 저장소를 쓸 수 없어 키를 저장하지 못했습니다.") }
+            return
+        }
+        _state.update { it.copy(settings = store.settings, keyCheck = null) }
+        if (key.isNotBlank()) checkKey()
+    }
+
+    fun deleteKey() {
+        store.apiKey = null
+        _state.update { it.copy(settings = store.settings, keyCheck = "키를 지웠습니다.") }
+    }
+
+    fun checkKey() {
+        val g = gemini() ?: return
+        _state.update { it.copy(keyChecking = true, keyCheck = null) }
+        viewModelScope.launch {
+            val message = try {
+                withContext(Dispatchers.IO) { g.ping() }
+                "연결되었습니다. 이제 AI 해설을 쓸 수 있습니다."
+            } catch (e: IOException) {
+                e.message
+            }
+            _state.update { it.copy(keyChecking = false, keyCheck = message) }
+        }
+    }
+
+    /** 저장된 키가 없거나 열 수 없으면 null이고, 그때는 기본 해설만 쓴다. */
+    private fun gemini(): GeminiCoach? = store.apiKey?.let { GeminiCoach(it, s.settings.model, apiBaseUrl) }
+
+    // ------------------------------------------------------------ 업데이트
+
+    fun checkUpdate() = runUpdate(UpdateState.Checking) {
+        val r = getApplication<JanggiApp>().updates.latest()
+        if (UpdateClient.isNewer(r.version, BuildConfig.VERSION_NAME)) UpdateState.Available(r)
+        else UpdateState.Latest.also { updateDir(getApplication()).deleteRecursively() }
+    }
+
+    fun downloadUpdate(r: Release) = runUpdate(UpdateState.Downloading(r, 0f)) {
+        val job = coroutineContext.job
+        var shown = 0f
+        val apk = getApplication<JanggiApp>().updates.download(r, updateDir(getApplication())) { p ->
+            job.ensureActive()
+            if (p - shown >= 0.01f) { shown = p; _state.update { it.copy(update = UpdateState.Downloading(r, p)) } }
+        }
+        UpdateState.Ready(r, apk)
+    }
+
+    private fun runUpdate(first: UpdateState, block: suspend CoroutineScope.() -> UpdateState) {
+        if (s.update is UpdateState.Checking || s.update is UpdateState.Downloading) return
+        _state.update { it.copy(update = first) }
+        viewModelScope.launch {
+            val next = try {
+                withContext(Dispatchers.IO, block)
+            } catch (e: IOException) {
+                UpdateState.Failed(e.message ?: "업데이트하지 못했습니다.")
+            }
+            _state.update { it.copy(update = next) }
+            if (next is UpdateState.Ready) install(next.apk)
+        }
+    }
+
+    fun install(apk: File) {
+        try {
+            getApplication<JanggiApp>().run { startActivity(installIntent(shareUri(apk))) }
+        } catch (e: ActivityNotFoundException) {
+            _state.update { it.copy(update = UpdateState.Failed("이 휴대폰에서 설치 화면을 열 수 없습니다.")) }
+        }
+    }
+
+    // ------------------------------------------------------------ 대국 진행
+
+    fun newGame() {
+        val c = s.config
+        val ai = c.aiSetup ?: Setup.entries.random()
+        begin(if (c.side == Side.CHO) Game.start(cho = c.mySetup, han = ai) else Game.start(cho = ai, han = c.mySetup), c)
+    }
+
+    fun resume() {
+        if (s.game != null) _state.update { it.copy(screen = Screen.GAME) } else store.loadGame()?.let { begin(it, store.activeConfig) }
+    }
+
+    private fun begin(g: Game, c: GameConfig) {
+        stopAll()
+        store.activeConfig = c
+        _state.update {
+            UiState(screen = Screen.GAME, config = it.config, active = c, settings = it.settings, savedGame = true, update = it.update)
+        }
+        advance(g)
+    }
+
+    /** [g]를 현재 국면으로 삼고 차례에 맞는 다음 단계를 시작한다. */
+    private fun advance(g: Game) {
+        stopAll()
+        store.saveGame(g)
+        val over = g.result
+        _state.update {
+            it.copy(
+                game = g, result = over, resultDismissed = false, selected = null, targets = emptyList(), report = null, explanation = null,
+                explaining = false, coachNote = null, analysed = false, hintWanted = false, engineError = null,
+                phase = when { over != null -> Phase.OVER; g.turn == it.active.side -> Phase.USER_TURN; else -> Phase.AI_THINKING },
+            )
+        }
+        if (over != null) return
+        if (g.turn == s.active.side) startUserTurn(g) else startAiTurn(g)
+    }
+
+    private fun stopAll() {
+        turnJob?.cancel(); explainJob?.cancel(); analysis?.cancel()
+        stopPreview()
+        engines.stopSearches()
+    }
+
+    private fun startUserTurn(g: Game) {
+        val task = viewModelScope.async(SupervisorJob() + Dispatchers.IO) { coach.analyse(g, ANALYSE_MS) }
+        analysis = task
+        turnJob = viewModelScope.launch {
+            val a = guard { task.await() } ?: return@launch
+            _state.update { it.copy(analysed = true, standing = Coach.standing(a.best.score)) }
+            if (s.active.mode == LearnMode.GUIDED || s.hintWanted) present(coach.recommend(a, s.active.difficulty))
+        }
+    }
+
+    private fun startAiTurn(g: Game) {
+        turnJob = viewModelScope.launch {
+            val started = System.currentTimeMillis()
+            val m = guard { withContext(Dispatchers.IO) { engines.opponent.chooseMove(g, s.active.difficulty) } } ?: return@launch
+            delay((MIN_AI_MS - (System.currentTimeMillis() - started)).coerceAtLeast(0))
+            advance(g.play(m))
+        }
+    }
+
+    /** 엔진 오류를 화면에 알리고 null을 돌려준다. */
+    private suspend fun <T> guard(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IOException) {
+        _state.update { it.copy(engineError = e.message) }
+        null
+    }
+
+    fun retry() { s.game?.let(::advance) }
+
+    fun tap(sq: Int) {
+        if (s.preview != null) { stopPreview(); return }
+        val g = s.game ?: return
+        if (s.phase != Phase.USER_TURN) return
+        val sel = s.selected
+        if (sel != null && sq in s.targets) { play(Move(sel, sq)); return }
+        val own = g.board[sq]?.side == s.active.side
+        _state.update {
+            if (!own || sq == sel) it.copy(selected = null, targets = emptyList())
+            else it.copy(selected = sq, targets = g.legalMoves().filter { m -> m.from == sq && !m.isPass }.map { m -> m.to })
+        }
+    }
+
+    val canPass: Boolean get() = s.phase == Phase.USER_TURN && s.game?.inCheck == false
+
+    fun pass() {
+        val g = s.game ?: return
+        if (canPass) g.board.king(s.active.side).let { play(Move(it, it)) }
+    }
+
+    private fun play(m: Move) {
+        val g = s.game ?: return
+        val task = analysis
+        stopPreview(); explainJob?.cancel(); turnJob?.cancel()
+        val next = g.play(m)
+        _state.update {
+            it.copy(game = next, phase = Phase.CHECKING, selected = null, targets = emptyList(), report = null, explanation = null, explaining = false, coachNote = null, lastGrade = null)
+        }
+        if (next.result != null || task == null) { advance(next); return }
+        turnJob = viewModelScope.launch {
+            val a = guard { task.await() }
+            val review = a?.let { guard { withContext(Dispatchers.IO) { coach.review(it, m, REVIEW_MS, s.active.difficulty) } } }
+            val report = review?.report
+            _state.update { it.copy(lastGrade = review?.grade) }
+            if (report != null) {
+                _state.update { it.copy(phase = Phase.REVIEW) }
+                present(report)
+            } else advance(next)
+        }
+    }
+
+    /** 실수 해설을 본 뒤 그대로 진행한다. */
+    fun keepMove() { if (s.phase == Phase.REVIEW) s.game?.let(::advance) }
+
+    val canUndo: Boolean
+        get() = s.game?.let { g ->
+            val mine = if (s.active.side == Side.CHO) 0 else 1
+            s.phase != Phase.CHECKING && g.ply > mine
+        } == true
+
+    /** 내가 마지막으로 두기 직전으로 되돌린다. */
+    fun undo() {
+        val g = s.game ?: return
+        if (!canUndo) return
+        var back = g.undo(1)
+        while (back.ply > 0 && back.turn != s.active.side) back = back.undo(1)
+        _state.update { it.copy(lastGrade = null, standing = null) }
+        advance(back)
+    }
+
+    fun resign() {
+        val g = s.game ?: return
+        if (s.phase == Phase.OVER) return
+        stopAll()
+        store.saveGame(null)
+        _state.update { it.copy(phase = Phase.OVER, result = GameResult(it.active.side.other, EndReason.RESIGN), resultDismissed = false, selected = null, targets = emptyList(), game = g) }
+    }
+
+    fun dismissResult() = _state.update { it.copy(resultDismissed = true) }
+
+    // ------------------------------------------------------------ 코칭
+
+    fun hint() {
+        if (s.phase != Phase.USER_TURN || s.report != null) return
+        val task = analysis
+        if (!s.analysed || task == null) { _state.update { it.copy(hintWanted = true) }; return }
+        viewModelScope.launch { guard { task.await() }?.let { present(coach.recommend(it, s.active.difficulty)) } }
+    }
+
+    /** 계산으로 만든 기본 해설을 바로 보여 주고, 키가 있으면 AI가 다듬은 해설로 바꾼다. */
+    private fun present(r: CoachReport) {
+        explainJob?.cancel()
+        val g = gemini()
+        _state.update {
+            it.copy(report = r, explanation = r.fallback, explaining = g != null, hintWanted = false,
+                coachNote = if (g == null) "설정에서 Gemini API 키를 넣으면 AI 코치가 더 자연스럽게 풀어 설명합니다." else null)
+        }
+        if (g == null) return
+        explainJob = viewModelScope.launch {
+            var note: String? = null
+            val e = try {
+                withContext(Dispatchers.IO) { g.explain(r, s.active.difficulty) }
+                    .also { if (it == null) note = "AI 해설이 실제 판과 맞지 않아 계산으로 확인된 기본 해설을 보여 드립니다." }
+            } catch (e: CoachApiException) {
+                note = e.message; null
+            }
+            _state.update { if (it.report === r) it.copy(explanation = e ?: r.fallback, explaining = false, coachNote = note) else it }
+        }
+    }
+
+    fun togglePreview() {
+        if (s.preview != null) { stopPreview(); return }
+        val r = s.report ?: return
+        previewJob = viewModelScope.launch {
+            val steps = ArrayList<Pair<Board, Move>>()
+            var b = r.board
+            for (m in r.pv.take(4)) {
+                val side = b[m.from]?.side ?: break
+                if (!b.isLegal(m, side)) break
+                b = b.after(m)
+                steps += b to m
+            }
+            _state.update { it.copy(preview = Preview(r.board, null, 0, steps.size), selected = null, targets = emptyList()) }
+            delay(700)
+            steps.forEachIndexed { i, (board, move) ->
+                _state.update { it.copy(preview = Preview(board, move, i + 1, steps.size)) }
+                delay(1500)
+            }
+            _state.update { it.copy(preview = null) }
+        }
+    }
+
+    private fun stopPreview() {
+        previewJob?.cancel()
+        _state.update { it.copy(preview = null) }
+    }
+
+    override fun onCleared() { engines.stopSearches() }
+
+    private companion object {
+        const val ANALYSE_MS = 1500
+        const val REVIEW_MS = 800
+        const val MIN_AI_MS = 700L
+    }
+}
