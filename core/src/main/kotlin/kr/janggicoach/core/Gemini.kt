@@ -13,8 +13,8 @@ import java.net.UnknownHostException
 class CoachApiException(message: String, val retryable: Boolean = false) : IOException(message)
 
 enum class CoachModel(val id: String, val label: String, val description: String, val thinking: String?) {
-    STANDARD("gemini-4-hydrogen", "표준", "자연스러운 해설 (기본값)", "low"),
-    LITE("gemini-3.5-flash-lite", "절약", "더 빠르고 저렴함. 문장이 단순함", null),
+    LITE("gemini-3.5-flash-lite", "기본", "빠르고 저렴함", null),
+    STANDARD("gemini-4-hydrogen", "고급", "문장이 더 자연스럽지만 느리고 비쌈", "low"),
 }
 
 /** Gemini API에 요청을 보내고 답을 받는다. 오류는 화면에 보여 줄 수 있는 말로 바꾼다. */
@@ -55,7 +55,7 @@ class GeminiClient(
             val code = conn.responseCode
             if (code != 200) {
                 val text = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                if (code == 429 && !text.contains("PerDay")) {
+                if (code == 429 && !text.contains("PerDay") && !text.contains("spending cap")) {
                     throw BusyException(Regex("\"retryDelay\"\\s*:\\s*\"([\\d.]+)s\"").find(text)?.groupValues?.get(1)?.toDoubleOrNull()?.let { (it * 1000).toLong() })
                 }
                 throw httpError(code, text)
@@ -81,6 +81,7 @@ class GeminiClient(
     private fun httpError(code: Int, body: String): CoachApiException = when {
         code == 401 || code == 403 || body.contains("API_KEY_INVALID") || body.contains("API key not valid") ->
             CoachApiException("API 키가 올바르지 않습니다. 설정에서 다시 확인해 주세요.")
+        body.contains("spending cap") -> CoachApiException("이번 달 Gemini 지출 한도를 다 썼습니다. Google AI Studio의 Spend 화면에서 한도를 올리거나 다음 달에 다시 시도해 주세요.")
         code == 429 -> CoachApiException("오늘의 Gemini 사용 한도를 다 썼습니다. 내일 다시 시도하거나 설정에서 다른 모델을 골라 주세요.", true)
         code == 404 -> CoachApiException("선택한 AI 모델을 쓸 수 없습니다. 설정에서 다른 모델을 골라 주세요.")
         code >= 500 -> CoachApiException("AI 서버가 잠시 응답하지 않습니다.", true)
@@ -93,7 +94,7 @@ class GeminiClient(
  * 답이 돌아오면 사실에 없는 좌표나 기물이 섞였는지 검사하고, 섞였으면 한 번 더 시도한 뒤 포기한다.
  */
 class GeminiCoach(private val client: GeminiClient) {
-    constructor(apiKey: String, model: CoachModel = CoachModel.STANDARD, baseUrl: String = DEFAULT_URL) : this(GeminiClient(apiKey, model, baseUrl))
+    constructor(apiKey: String, model: CoachModel = CoachModel.LITE, baseUrl: String = DEFAULT_URL) : this(GeminiClient(apiKey, model, baseUrl))
 
     /** 사실만으로 쓴 해설. 검사를 두 번 통과하지 못하면 null이다. */
     fun explain(report: CoachReport, level: Difficulty): Explanation? {

@@ -75,9 +75,9 @@ data class Review(val grade: Grade, val report: CoachReport?, val shift: Shift, 
 /** 가정한 수순을 엔진으로 확인한 결과. [line]은 지금 판에서부터의 전체 수순이다. */
 data class LookAhead(val facts: JSONObject, val line: List<Move>)
 
-class Coach(private val engine: UciEngine, private val viewer: Side) {
+class Coach(private val engine: UciEngine, val viewer: Side) {
 
-    private val tactics = Tactics(viewer)
+    internal val tactics = Tactics(viewer)
 
     fun analyse(game: Game, timeMs: Int): Analysis {
         val legal = game.legalMoves()
@@ -453,6 +453,12 @@ class Coach(private val engine: UciEngine, private val viewer: Side) {
     }
 
     fun describe(game: Game, m: Move): JSONObject = step(game.board, m).put("효과", effectTexts(game.board, m))
+
+    /** [moves]를 하나씩 두어 보고 우리 승리 확률이 높은 것부터 돌려준다. */
+    fun compare(game: Game, moves: List<Move>, timeMs: Int): List<Pair<Move, Double>> = moves.map { m ->
+        val g = game.play(m)
+        m to (g.result?.let { if (it.winner == viewer) 1.0 else 0.0 } ?: search(g, timeMs)?.let { ours(g, it.score) } ?: 0.0)
+    }.sortedByDescending { it.second }
 
     /** 둘 수 없는 수라면 그 까닭 */
     fun whyNot(game: Game, m: Move): String? {

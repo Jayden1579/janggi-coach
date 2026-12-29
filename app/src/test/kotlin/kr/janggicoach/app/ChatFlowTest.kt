@@ -23,13 +23,11 @@ class FakeKeyApp : DesktopEngineApp() {
     }
 }
 
-/** 정해 둔 답을 돌려주는 가짜 Gemini로 대화가 판을 움직이는지 본다. */
-@RunWith(RobolectricTestRunner::class)
-@Config(application = FakeKeyApp::class, sdk = [35], qualifiers = "w411dp-h914dp-xxhdpi")
-class ChatFlowTest : UiFlowBase() {
-    private val replies = java.util.concurrent.ConcurrentLinkedDeque<JSONArray>()
-    private fun say(t: String) { replies += JSONArray().put(JSONObject().put("text", t)) }
-    private fun call(name: String, args: JSONObject = JSONObject()) {
+/** 정해 둔 답을 차례로 돌려주는 가짜 Gemini */
+abstract class ScriptedBase : UiFlowBase() {
+    protected val replies = java.util.concurrent.ConcurrentLinkedDeque<JSONArray>()
+    protected fun say(t: String) { replies += JSONArray().put(JSONObject().put("text", t)) }
+    protected fun call(name: String, args: JSONObject = JSONObject()) {
         replies += JSONArray().put(JSONObject().put("functionCall", JSONObject().put("name", name).put("args", args)).put("thoughtSignature", "x"))
     }
     private fun serve(s: Socket) {
@@ -45,25 +43,36 @@ class ChatFlowTest : UiFlowBase() {
         val out = JSONObject().put("candidates", JSONArray().put(JSONObject().put("content", JSONObject().put("role", "model").put("parts", parts)))).toString().toByteArray()
         s.getOutputStream().run { write("HTTP/1.1 ${if (parts == null) "500 X" else "200 OK"}\r\nContent-Length: ${out.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(out); flush() }
     }
-    private fun type(q: String) {
-        rule.onNode(hasSetTextAction()).performTextInput(q); rule.waitForIdle()
-        rule.onNodeWithText("보내기").performClick(); rule.waitForIdle()
-    }
-    private fun answered() = until("답") { !state.answering }
-    private fun lastTold() = state.chat.filterIsInstance<ChatItem.Told>().last()
-
-    @Test fun `말로 두고 무르고 판에서 보여 준다`() {
+    protected fun answered() = until("답") { !state.answering }
+    protected fun scripted(test: () -> Unit) {
         val server = ServerSocket(0, 10, InetAddress.getLoopbackAddress())
         thread(isDaemon = true) {
             while (!server.isClosed) try { server.accept().use(::serve) } catch (_: IOException) { }
         }
         try {
             rule.runOnUiThread { vm().apiBaseUrl = "http://127.0.0.1:${server.localPort}"; vm().saveKey("시험") }
+            test()
+        } finally {
+            server.close()
+        }
+    }
+}
+
+/** 가짜 Gemini로 대화가 판을 움직이는지 본다. */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = FakeKeyApp::class, sdk = [35], qualifiers = "w411dp-h914dp-xxhdpi")
+class ChatFlowTest : ScriptedBase() {
+    private fun type(q: String) {
+        rule.onNode(hasSetTextAction()).performTextInput(q); rule.waitForIdle()
+        rule.onNodeWithContentDescription("보내기").performClick(); rule.waitForIdle()
+    }
+    private fun lastTold() = state.chat.filterIsInstance<ChatItem.Told>().last()
+
+    @Test fun `말로 두고 무르고 판에서 보여 준다`() = scripted {
             click("먼저 둠"); click("대국 시작")
             until("분석") { state.analysed || state.report != null }
 
             // 부탁하면 둔다
-            call("play_move", JSONObject().put("move", "1727")); say("네, 17 졸을 27로 두겠습니다.")
             type("17 졸을 옆으로 두자")
             until("말로 둔 뒤 다시 내 차례") { !state.answering && state.game!!.ply == 2 && state.phase == Phase.USER_TURN && state.analysed }
             assertEquals(Move.fromLabels("1727"), state.game!!.moves[0])
@@ -71,7 +80,7 @@ class ChatFlowTest : UiFlowBase() {
             assertNotNull("둔 수에 등급이 붙는다", mine.grade)
             assertTrue(mine.shift!!.contains("%p"))
             assertTrue("상대 수에도 변화가 붙는다", state.chat.filterIsInstance<ChatItem.Moved>().last().let { !it.mine && it.shift!!.contains("%p") })
-            rule.onNodeWithText("승리 확률 ").assertExists()
+            rule.onNodeWithContentDescription("승리 확률", substring = true).assertExists()
             shot("18_chat_play")
 
             // 판에서 보여 주기만 하면 판은 그대로다
@@ -81,7 +90,6 @@ class ChatFlowTest : UiFlowBase() {
             rule.runOnUiThread { vm().stopPreview() }
 
             // 무르기
-            call("take_back"); say("한 수 무르겠습니다.")
             type("무를래"); answered()
             assertEquals(0, state.game!!.ply)
 
@@ -92,14 +100,16 @@ class ChatFlowTest : UiFlowBase() {
             answered()
             assertEquals(Phase.OVER, state.phase); assertEquals(0, state.game!!.ply)
 
+            // 기권한 뒤에 두자고 해도 두지 않는다
+            replies.clear(); call("play_move", JSONObject().put("move", "1727")); say("이미 끝난 대국입니다.")
+            rule.runOnUiThread { vm().ask("그래도 두자") }; answered()
+            assertEquals(0, state.game!!.ply); assertEquals(Phase.OVER, state.phase)
+
             // 서버 오류는 대화 칸에 적고 계속할 수 있다
             replies.clear()
             rule.runOnUiThread { vm().ask("왜 졌어?") }; answered()
             assertTrue(lastTold().failed)
             println("오류 안내: ${lastTold().text}")
-        } finally {
-            server.close()
-        }
     }
 }
 

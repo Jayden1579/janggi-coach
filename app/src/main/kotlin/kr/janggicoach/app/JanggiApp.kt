@@ -18,6 +18,9 @@ open class JanggiApp : Application() {
 
     val sounds by lazy { SoundPlayer(this) }
 
+    open val ear: Ear by lazy { PhoneEar(this) }
+    open val mouth: Mouth by lazy { PhoneMouth(this) }
+
     /** 설치 화면이 읽을 수 있도록 받은 파일을 content 주소로 바꾼다. */
     open fun shareUri(apk: File): Uri = FileProvider.getUriForFile(this, "$packageName.update", apk)
 

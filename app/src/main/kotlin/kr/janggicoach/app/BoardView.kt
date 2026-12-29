@@ -89,6 +89,8 @@ fun BoardView(
     hanja: Boolean,
     onTap: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** 아직 정해지지 않아 글자 없이 그릴 자리 */
+    blank: Set<Int> = emptySet(),
     /** 움직이던 말이 놓일 때 부른다. 상대 말을 잡았으면 true */
     onLand: (Boolean) -> Unit = {},
 ) {
@@ -161,7 +163,7 @@ fun BoardView(
                 last?.to -> BoardColors.last
                 else -> null
             }
-            drawPiece(p, at(sq), cell, measurer, fonts, hanja, rim)
+            drawPiece(p, at(sq), cell, measurer, fonts, hanja, rim, blank = sq in blank)
         }
         // 화살표가 뛰어넘는 말은 글자가 가려지지 않게 화살표 위에 그린다.
         val ends = arrows.flatMap { listOf(it.move.from, it.move.to) }
@@ -256,18 +258,23 @@ private fun radiusOf(type: PieceType, cell: Float) = cell * when (type) {
 }
 
 /** 휴대폰에 든 글꼴과 상관없이 말이 똑같이 보이도록 앱에 넣은 글꼴을 쓴다. */
-private class PieceFonts {
+internal class PieceFonts {
     val hanja = FontFamily(Font(R.font.piece_hanja))
     val hangul = FontFamily(Font(R.font.piece_hangul))
     val call = FontFamily(Font(R.font.check_call))
 }
 
-private fun DrawScope.drawPiece(p: Piece, center: Offset, cell: Float, measurer: TextMeasurer, fonts: PieceFonts, hanja: Boolean, rim: Color?) {
+internal fun DrawScope.drawPiece(p: Piece, center: Offset, cell: Float, measurer: TextMeasurer, fonts: PieceFonts, hanja: Boolean, rim: Color?, blank: Boolean = false) {
     val radius = radiusOf(p.type, cell)
     drawPath(octagon(center + Offset(0f, cell * 0.035f), radius), BoardColors.shadow)
     val body = octagon(center, radius)
     drawPath(body, BoardColors.face)
     drawPath(body, rim ?: BoardColors.rim, style = Stroke(cell * if (rim != null) 0.04f else 0.02f))
+    if (blank) {
+        // 무엇이 올지 모르는 말. 가운데 점만 찍는다.
+        drawCircle((if (p.side == Side.CHO) BoardColors.cho else BoardColors.han).copy(alpha = 0.5f), radius * 0.16f, center)
+        return
+    }
     val em = radius * if (hanja) 1.36f else 1.24f
     val t = measurer.measure(
         if (hanja) p.hanja else p.hangul,
@@ -297,7 +304,7 @@ fun PieceIcon(piece: Piece, hanja: Boolean, modifier: Modifier = Modifier) {
  * [route]의 자리들을 차례로 잇는 화살표. 마와 상은 가는 길대로 한 번 꺾인다.
  * [gap]은 화살촉이 도착점에서 떨어질 거리. 잡는 말의 글자를 가리지 않게 말 가장자리에서 멈춘다.
  */
-private fun DrawScope.drawArrow(route: List<Offset>, color: Color, cell: Float, gap: Float) {
+internal fun DrawScope.drawArrow(route: List<Offset>, color: Color, cell: Float, gap: Float) {
     fun direction(a: Offset, b: Offset) = (b - a).let { it / hypot(it.x, it.y) }
     val u = direction(route[route.size - 2], route.last())
     val n = Offset(-u.y, u.x)

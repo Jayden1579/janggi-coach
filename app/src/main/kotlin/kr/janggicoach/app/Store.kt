@@ -17,8 +17,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 enum class LearnMode(val label: String, val description: String) {
-    GUIDED("바로 알려주기", "내 차례마다 추천 수와 이유를 먼저 보여 줍니다."),
-    PRACTICE("먼저 두고 배우기", "직접 둔 뒤, 실수했을 때만 이유와 더 나은 수를 알려 줍니다."),
+    GUIDED("바로 알려주기", "추천 수를 먼저 보여 줘요"),
+    PRACTICE("먼저 두고 배우기", "실수했을 때만 알려 줘요"),
 }
 
 data class GameConfig(
@@ -32,10 +32,14 @@ data class GameConfig(
 
 data class Settings(
     val hasKey: Boolean = false,
-    val model: CoachModel = CoachModel.STANDARD,
+    val model: CoachModel = CoachModel.LITE,
     val hanja: Boolean = true,
     val sound: MoveSound = MoveSound.REAL,
     val soundOn: Boolean = true,
+    /** 음성 전용 화면으로 두는가 */
+    val voice: Boolean = false,
+    /** 음성 전용 화면에서 코치의 말을 소리로 읽는가 */
+    val speak: Boolean = true,
 )
 
 private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
@@ -47,14 +51,18 @@ class Store(context: Context, private val secret: SecretBox) {
     var settings: Settings
         get() = Settings(
             hasKey = prefs.contains("key"),
-            model = enumOr(prefs.getString("model", null), CoachModel.STANDARD),
+            // 1.6까지의 "model"에는 고르지 않아도 옛 기본값이 적혔으므로 새 이름으로 다시 시작한다.
+            model = enumOr(prefs.getString("coachModel", null), CoachModel.LITE),
             hanja = prefs.getBoolean("hanja", true),
             sound = enumOr(prefs.getString("sound", null), MoveSound.REAL),
             // 1.3까지는 끈 상태를 소리 이름 "OFF"로 저장했다.
             soundOn = prefs.getBoolean("soundOn", prefs.getString("sound", null) != "OFF"),
+            voice = prefs.getBoolean("voice", false),
+            speak = prefs.getBoolean("speak", true),
         )
-        set(v) = prefs.edit().putString("model", v.model.name).putBoolean("hanja", v.hanja)
-            .putString("sound", v.sound.name).putBoolean("soundOn", v.soundOn).apply()
+        set(v) = prefs.edit().putString("coachModel", v.model.name).putBoolean("hanja", v.hanja)
+            .putString("sound", v.sound.name).putBoolean("soundOn", v.soundOn)
+            .putBoolean("voice", v.voice).putBoolean("speak", v.speak).apply()
 
     /** 휴대폰의 보안 저장소 키로 암호화해 저장한다. */
     var apiKey: String?

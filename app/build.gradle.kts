@@ -13,8 +13,8 @@ android {
         applicationId = "kr.janggicoach.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.6"
+        versionCode = 8
+        versionName = "2.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
@@ -54,7 +54,7 @@ tasks.withType<Test>().configureEach {
     maxHeapSize = "2g"
     // ViewModel 팩토리가 프로세스마다 앱 객체를 하나만 기억하므로, 테스트 클래스마다 프로세스를 따로 쓴다.
     setForkEvery(1)
-    maxParallelForks = 2
+    maxParallelForks = 3
     System.getenv("JANGGI_KEY_FILE")?.let { environment("JANGGI_KEY_FILE", it) }
     testLogging { showStandardStreams = true; events("failed", "skipped") }
 }

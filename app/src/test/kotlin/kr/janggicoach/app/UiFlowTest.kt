@@ -21,7 +21,25 @@ open class DesktopEngineApp : JanggiApp() {
         override fun open(sealed: String): String? = realKey
     }
 
+    override val ear = FakeEar()
+    override val mouth = FakeMouth()
+
     override fun createEngines() = Engines(File(System.getProperty("engine.exe")!!), File(System.getProperty("engine.nnue")!!))
+}
+
+/** 시험이 시키는 대로 들은 척한다. */
+class FakeEar : Ear {
+    var to: Ear.Listener? = null
+    override var available = true
+    override fun start(to: Ear.Listener) { this.to = to }
+    override fun finish() {}
+    override fun cancel() { to = null }
+}
+
+class FakeMouth : Mouth {
+    val said = ArrayList<String>()
+    override fun speak(text: String, after: Boolean) { said += text }
+    override fun stop() {}
 }
 
 val realKey: String? = System.getenv("JANGGI_KEY_FILE")?.let { f ->
@@ -65,6 +83,6 @@ abstract class UiFlowBase {
         rule.waitForIdle()
     }
 
-    protected fun click(text: String) { rule.onNode(hasText(text, substring = true) and hasClickAction()).performScrollToIfPossible().performClick(); rule.waitForIdle() }
+    protected fun click(text: String) { rule.onNode((hasText(text, substring = true) or hasContentDescription(text, substring = true)) and hasClickAction()).performScrollToIfPossible().performClick(); rule.waitForIdle() }
     private fun SemanticsNodeInteraction.performScrollToIfPossible() = try { performScrollTo() } catch (e: AssertionError) { this }
 }

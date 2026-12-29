@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kr.janggicoach.core.Side
 
 class MainActivity : ComponentActivity() {
     private val vm: GameViewModel by viewModels()
@@ -26,9 +27,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (BuildConfig.DEBUG) intent.getStringExtra("api")?.let { vm.apiBaseUrl = it }
         setContent {
-            AppTheme {
+            val state by vm.state.collectAsStateWithLifecycle()
+            AppTheme(if (state.screen == Screen.GAME) state.active.side else state.config.side) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    val state by vm.state.collectAsStateWithLifecycle()
                     BackHandler(enabled = state.screen != Screen.SETUP) { vm.back() }
                     when (state.screen) {
                         Screen.SETUP -> SetupScreen(state, vm)
@@ -40,33 +41,39 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    /** 앱을 벗어나면 듣기와 읽기를 멈춘다. */
+    override fun onStop() {
+        vm.quiet()
+        super.onStop()
+    }
 }
 
-// 판과 말이 돋보이도록 나머지 화면은 무채색에 가깝게 둔다.
-private val Light = lightColorScheme(
-    primary = Color(0xFF35302A), onPrimary = Color.White,
-    primaryContainer = Color(0xFFE9E4DA), onPrimaryContainer = Color(0xFF2A2621),
-    secondaryContainer = Color(0xFFEBE6DC), onSecondaryContainer = Color(0xFF35302A),
-    background = Color(0xFFF8F7F4), onBackground = Color(0xFF24211D),
-    surface = Color(0xFFF8F7F4), onSurface = Color(0xFF24211D),
-    surfaceVariant = Color(0xFFECE9E3), onSurfaceVariant = Color(0xFF6B655C),
-    surfaceContainer = Color.White, surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFE6E2DA),
-    outline = Color(0xFFBDB6AA), outlineVariant = Color(0xFFE3DFD7),
-    error = Color(0xFFC62828),
+// 나무판과 말이 돋보이도록 바탕은 차분한 회색으로 두고, 강조색은 내 진영의 색(초 파랑, 한 빨강)을 따른다.
+private fun light(side: Side) = lightColorScheme(
+    primary = if (side == Side.CHO) BoardColors.cho else BoardColors.han, onPrimary = Color.White,
+    primaryContainer = if (side == Side.CHO) Color(0xFFE1E9F6) else Color(0xFFFAE4E2), onPrimaryContainer = Color(0xFF1C2027),
+    secondaryContainer = Color(0xFFE7E9ED), onSecondaryContainer = Color(0xFF1C2027),
+    background = Color(0xFFF3F4F6), onBackground = Color(0xFF1C2027),
+    surface = Color(0xFFF3F4F6), onSurface = Color(0xFF1C2027),
+    surfaceVariant = Color(0xFFE7E9ED), onSurfaceVariant = Color(0xFF5E6673),
+    surfaceContainer = Color.White, surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFE1E4E9),
+    outline = Color(0xFFB4BAC4), outlineVariant = Color(0xFFDDE0E6),
+    error = Color(0xFFC2410C),
 )
 
-private val Dark = darkColorScheme(
-    primary = Color(0xFFEDE7DB), onPrimary = Color(0xFF2A2621),
-    primaryContainer = Color(0xFF3A3630), onPrimaryContainer = Color(0xFFEDE7DB),
-    secondaryContainer = Color(0xFF35312B), onSecondaryContainer = Color(0xFFEDE7DB),
-    background = Color(0xFF171614), onBackground = Color(0xFFEAE6DE),
-    surface = Color(0xFF171614), onSurface = Color(0xFFEAE6DE),
-    surfaceVariant = Color(0xFF2C2A26), onSurfaceVariant = Color(0xFFB3ACA0),
-    surfaceContainer = Color(0xFF22201D), surfaceContainerHigh = Color(0xFF2A2824), surfaceContainerHighest = Color(0xFF35322D),
-    outline = Color(0xFF6E685E), outlineVariant = Color(0xFF3A3731),
-    error = Color(0xFFFFB4AB),
+private fun dark(side: Side) = darkColorScheme(
+    primary = if (side == Side.CHO) Color(0xFF8FB4F2) else Color(0xFFFF9A92), onPrimary = Color(0xFF14161A),
+    primaryContainer = if (side == Side.CHO) Color(0xFF223452) else Color(0xFF4A2523), onPrimaryContainer = Color(0xFFE8EAEE),
+    secondaryContainer = Color(0xFF2A2E35), onSecondaryContainer = Color(0xFFE8EAEE),
+    background = Color(0xFF14161A), onBackground = Color(0xFFE8EAEE),
+    surface = Color(0xFF14161A), onSurface = Color(0xFFE8EAEE),
+    surfaceVariant = Color(0xFF2A2E35), onSurfaceVariant = Color(0xFFA7AEBA),
+    surfaceContainer = Color(0xFF1E2126), surfaceContainerHigh = Color(0xFF262A30), surfaceContainerHighest = Color(0xFF30353D),
+    outline = Color(0xFF5C6470), outlineVariant = Color(0xFF32373F),
+    error = Color(0xFFFFB086),
 )
 
 @Composable
-fun AppTheme(content: @Composable () -> Unit) =
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
+fun AppTheme(side: Side = Side.CHO, content: @Composable () -> Unit) =
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark(side) else light(side), content = content)

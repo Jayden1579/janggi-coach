@@ -1,7 +1,5 @@
 package kr.janggicoach.app
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +13,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -41,13 +40,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -74,7 +72,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -88,38 +85,35 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kr.janggicoach.core.Board
-import kr.janggicoach.core.Coach
 import kr.janggicoach.core.CoachModel
 import kr.janggicoach.core.CoachReport
-import kr.janggicoach.core.Difficulty
 import kr.janggicoach.core.EndReason
 import kr.janggicoach.core.Explanation
 import kr.janggicoach.core.HAN_BONUS
 import kr.janggicoach.core.Piece
 import kr.janggicoach.core.PieceType
 import kr.janggicoach.core.ReportKind
-import kr.janggicoach.core.Setup
 import kr.janggicoach.core.Side
 import kr.janggicoach.core.UpdateClient
 
 private val Pad = 16.dp
 
 @Composable
-private fun TopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (onBack != null) TextButton(onClick = onBack) { Text("← 뒤로") }
-        Text(title, Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        actions()
+private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(Modifier.fillMaxWidth().padding(top = 12.dp), RoundedCornerShape(18.dp), MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(16.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            content()
+        }
     }
 }
 
 @Composable
-private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 20.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(6.dp))
-        content()
+private fun Toggle(on: Boolean, title: String, onChange: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).toggleable(on, role = Role.Switch) { onChange() }, verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Switch(on, onCheckedChange = null, Modifier.padding(vertical = 6.dp))
     }
 }
 
@@ -146,38 +140,6 @@ private fun <T> Chips(options: List<T>, selected: T, label: (T) -> String, onSel
     }
 }
 
-// ---------------------------------------------------------------- 새 대국
-
-@Composable
-fun SetupScreen(state: UiState, vm: GameViewModel) {
-    val c = state.config
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        TopBar("장기 코치") { TextButton(onClick = { vm.open(Screen.SETTINGS) }) { Text("설정") } }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Pad)) {
-            if (state.savedGame) {
-                OutlinedButton(onClick = vm::resume, Modifier.fillMaxWidth()) { Text("두던 대국 이어서 하기") }
-            }
-            Group("배우는 방법") {
-                LearnMode.entries.forEach { m -> Choice(c.mode == m, m.label, m.description) { vm.setConfig(c.copy(mode = m)) } }
-            }
-            Group("상대 실력") {
-                Difficulty.entries.forEach { d -> Choice(c.difficulty == d, d.label, d.description) { vm.setConfig(c.copy(difficulty = d)) } }
-            }
-            Group("내 진영") {
-                Chips(Side.entries, c.side, { if (it == Side.CHO) "초(楚) · 먼저 둠" else "한(漢) · 나중에 둠, 덤 1.5점" }) { vm.setConfig(c.copy(side = it)) }
-            }
-            Group("내 상차림 (왼쪽부터)") {
-                Chips(Setup.entries, c.mySetup, { it.label }) { vm.setConfig(c.copy(mySetup = it)) }
-            }
-            Group("상대 상차림") {
-                Chips(listOf<Setup?>(null) + Setup.entries, c.aiSetup, { it?.label ?: "무작위" }) { vm.setConfig(c.copy(aiSetup = it)) }
-            }
-            Spacer(Modifier.height(24.dp))
-        }
-        Button(onClick = vm::newGame, Modifier.fillMaxWidth().padding(horizontal = Pad, vertical = 12.dp).height(50.dp)) { Text("대국 시작") }
-    }
-}
-
 // ---------------------------------------------------------------- 대국
 
 @Composable
@@ -186,46 +148,29 @@ fun GameScreen(state: UiState, vm: GameViewModel) {
     var menu by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf<Ask?>(null) }
 
+    val voice = state.settings.voice
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        TopBar("${state.active.difficulty.label} 상대 · ${state.active.mode.label}", onBack = { vm.back() }) {
-            val on = state.settings.soundOn
-            IconButton(onClick = vm::toggleSound) {
-                Icon(painterResource(if (on) R.drawable.ic_sound_on else R.drawable.ic_sound_off), if (on) "소리 끄기" else "소리 켜기",
-                    tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        TopBar(if (voice) "" else "${state.active.difficulty.label} 상대", onBack = { vm.back() }) {
+            if (voice) {
+                val on = state.settings.speak
+                IconTap(if (on) R.drawable.ic_sound_on else R.drawable.ic_sound_off, if (on) "읽어 주기 끄기" else "읽어 주기 켜기", onClick = vm::toggleSpeak)
+                IconTap(R.drawable.ic_chat, "글로 대화하기") { vm.setVoice(false) }
+            } else {
+                val on = state.settings.soundOn
+                IconTap(if (on) R.drawable.ic_sound_on else R.drawable.ic_sound_off, if (on) "소리 끄기" else "소리 켜기", onClick = vm::toggleSound)
+                IconTap(R.drawable.ic_mic, "음성 전용 화면") { vm.setVoice(true) }
             }
             Box {
-                TextButton(onClick = { menu = true }) { Text("메뉴") }
+                IconTap(R.drawable.ic_more, "메뉴") { menu = true }
                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem({ Text("새 대국") }, onClick = { menu = false; vm.back() })
+                    if (voice) DropdownMenuItem({ Text("한 수 쉬기") }, enabled = vm.canPass, onClick = { menu = false; ask = Ask.PASS })
                     if (state.phase != Phase.OVER) DropdownMenuItem({ Text("기권") }, onClick = { menu = false; ask = Ask.RESIGN })
                     DropdownMenuItem({ Text("설정") }, onClick = { menu = false; vm.open(Screen.SETTINGS) })
                 }
             }
         }
-        // 글을 쓰는 동안에는 판과 대화만 남긴다.
-        val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            if (maxWidth > maxHeight) {
-                val w = min(maxWidth * 0.55f, (maxHeight - 90.dp) * BOARD_RATIO)
-                Row(Modifier.fillMaxSize()) {
-                    Column(Modifier.width(w).fillMaxHeight()) { BoardArea(state, vm, typing) }
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
-                        CoachPanel(state, vm, Modifier.weight(1f))
-                        AskBar(state, vm, typing)
-                        if (!typing) Actions(state, vm) { ask = Ask.PASS }
-                    }
-                }
-            } else {
-                // 작은 화면에서도 해설 칸이 최소한 보이도록 판의 크기를 줄인다.
-                val w = min(maxWidth - 12.dp, (maxHeight - if (typing) 200.dp else 385.dp).coerceAtLeast(220.dp) * BOARD_RATIO)
-                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Column(Modifier.width(w)) { BoardArea(state, vm, typing) }
-                    CoachPanel(state, vm, Modifier.weight(1f))
-                    AskBar(state, vm, typing)
-                    if (!typing) Actions(state, vm) { ask = Ask.PASS }
-                }
-            }
-        }
+        if (voice) VoiceBody(state, vm, Modifier.weight(1f)) else ChatBody(state, vm, Modifier.weight(1f)) { ask = Ask.PASS }
     }
 
     ask?.let { a ->
@@ -255,19 +200,52 @@ fun GameScreen(state: UiState, vm: GameViewModel) {
     }
 }
 
+/** 판과 대화 칸이 함께 있는 화면 */
+@Composable
+private fun ChatBody(state: UiState, vm: GameViewModel, modifier: Modifier, onPass: () -> Unit) {
+    // 글을 쓰는 동안에는 판과 대화만 남긴다.
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        if (maxWidth > maxHeight) {
+            val w = min(maxWidth * 0.55f, (maxHeight - 98.dp) * BOARD_RATIO)
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.width(w).fillMaxHeight()) {
+                    BoardArea(state, vm, typing)
+                    if (!typing) WinBar(state, Modifier.padding(4.dp))
+                }
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    CoachPanel(state, vm, Modifier.weight(1f))
+                    AskBar(state, vm, typing)
+                    if (!typing) Actions(state, vm, onPass)
+                }
+            }
+        } else {
+            // 작은 화면에서도 대화 칸이 최소한 보이도록 판의 크기를 줄인다.
+            val w = min(maxWidth - 12.dp, (maxHeight - if (typing) 200.dp else 388.dp).coerceAtLeast(220.dp) * BOARD_RATIO)
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.width(w)) { BoardArea(state, vm, typing) }
+                if (!typing) WinBar(state, Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+                CoachPanel(state, vm, Modifier.weight(1f))
+                AskBar(state, vm, typing)
+                if (!typing) Actions(state, vm, onPass)
+            }
+        }
+    }
+}
+
 private enum class Ask(val title: String, val body: String, val confirm: String) {
     PASS("한 수 쉴까요?", "기물을 움직이지 않고 차례를 넘깁니다. 상대도 이어서 쉬면 남은 기물의 점수로 승부가 갈립니다.", "한 수 쉬기"),
     RESIGN("기권할까요?", "이 대국은 패배로 끝납니다.", "기권"),
 }
 
 @Composable
-private fun BoardArea(state: UiState, vm: GameViewModel, typing: Boolean) {
+internal fun BoardArea(state: UiState, vm: GameViewModel, bare: Boolean) {
     val g = state.game ?: return
     val me = state.active.side
     val preview = state.preview
     val report = state.report
     val board = preview?.board ?: g.board
-    if (!typing) PlayerStrip(board, me.other, "상대", state.phase == Phase.AI_THINKING, if (state.phase == Phase.AI_THINKING) "생각하는 중" else null)
+    if (!bare) PlayerStrip(board, me.other, "상대", state.phase == Phase.AI_THINKING, if (state.phase == Phase.AI_THINKING) "생각하는 중" else null, state.settings.hanja)
     BoardView(
         board = board,
         viewer = me,
@@ -285,50 +263,14 @@ private fun BoardArea(state: UiState, vm: GameViewModel, typing: Boolean) {
         onLand = vm::landed,
     )
     val turn = state.phase == Phase.USER_TURN
-    PlayerStrip(board, me, "나", turn, when {
+    if (!bare) PlayerStrip(board, me, "나", turn, when {
         preview != null -> "예상 수순 ${preview.step}/${preview.total}"
         turn && g.inCheck -> "장군! 막아야 합니다"
         turn && g.lastMove?.isPass == true -> "상대가 한 수 쉬었습니다"
         turn -> "내 차례"
         state.phase == Phase.CHECKING -> "둔 수를 살펴보는 중"
         else -> null
-    })
-    if (!typing) WinRow(state)
-}
-
-@Composable
-private fun PlayerStrip(board: Board, side: Side, who: String, active: Boolean, status: String?) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(9.dp).clip(CircleShape).background(if (side == Side.CHO) BoardColors.cho else BoardColors.han))
-        Spacer(Modifier.width(6.dp))
-        val pts = board.points(side).let { if (side == Side.HAN) "${it + HAN_BONUS}" else "$it" }
-        Text("$who(${side.label}) ${pts}점", style = MaterialTheme.typography.bodyMedium, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
-        Spacer(Modifier.weight(1f))
-        status?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium) }
-    }
-}
-
-/** 승리 확률과, 마지막으로 둔 두 수가 그것을 움직인 정도 */
-@Composable
-private fun WinRow(state: UiState) {
-    val me = state.active.side
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("승리 확률 ", style = MaterialTheme.typography.bodyMedium, color = muted)
-            Text(state.win?.let(Coach::percent) ?: "계산 중", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            val shifts = listOfNotNull(state.myShift?.let { "내 수 $it" }, state.rivalShift?.let { "상대 수 $it" })
-            Text(shifts.joinToString("  ·  "), style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = 1)
-        }
-        val part by animateFloatAsState(state.win?.toFloat() ?: 0.5f, label = "승리 확률")
-        fun color(side: Side) = if (side == Side.CHO) BoardColors.cho else BoardColors.han
-        val known = if (state.win == null) 0.25f else 1f
-        Canvas(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(4.dp).clip(CircleShape)) {
-            drawRect(color(me.other).copy(alpha = 0.35f * known))
-            drawRect(color(me).copy(alpha = known), size = size.copy(width = size.width * part))
-        }
-    }
+    }, state.settings.hanja)
 }
 
 /** 둔 수, 해설, 묻고 답한 말이 차례로 쌓이는 칸 */
@@ -341,7 +283,7 @@ private fun CoachPanel(state: UiState, vm: GameViewModel, modifier: Modifier) {
         val at = chat.indexOfLast { it is ChatItem.Asked || it is ChatItem.Moved && it.mine }
         if (chat.isNotEmpty()) list.animateScrollToItem(if (at < 0) chat.lastIndex else at)
     }
-    Surface(modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), RoundedCornerShape(14.dp), MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), RoundedCornerShape(18.dp), MaterialTheme.colorScheme.surfaceContainer) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(chat, key = { it.id }) { ChatRow(it, state) }
             item(key = "status") { PanelStatus(state, vm) }
@@ -354,12 +296,9 @@ private fun ChatRow(item: ChatItem, state: UiState) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     when (item) {
         is ChatItem.Moved -> Column {
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(item.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = muted)
-                item.grade?.let {
-                    Text(it.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
-                        color = if (it.needsReview) MaterialTheme.colorScheme.error else if (it.rises) BoardColors.advice else MaterialTheme.colorScheme.onSurface)
-                }
+                item.grade?.let { GradeBadge(it) }
             }
             item.shift?.let { Text("승리 확률 $it", style = MaterialTheme.typography.bodySmall, color = muted) }
         }
@@ -373,7 +312,7 @@ private fun ChatRow(item: ChatItem, state: UiState) {
         }
 
         is ChatItem.Asked -> Box(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
-            Surface(Modifier.padding(start = 40.dp), RoundedCornerShape(14.dp), MaterialTheme.colorScheme.primaryContainer) {
+            Surface(Modifier.padding(start = 40.dp), RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp), MaterialTheme.colorScheme.primaryContainer) {
                 Text(item.text, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyLarge)
             }
         }
@@ -462,11 +401,8 @@ private fun QuickQuestions(state: UiState, vm: GameViewModel) {
 
 @Composable
 private fun AskBar(state: UiState, vm: GameViewModel, typing: Boolean) {
-    if (!state.settings.hasKey) {
-        TextButton(onClick = { vm.open(Screen.SETTINGS) }, Modifier.fillMaxWidth().padding(horizontal = 10.dp)) { Text("Gemini 키를 넣으면 코치와 대화할 수 있습니다") }
-        return
-    }
-    if (!typing) QuickQuestions(state, vm)
+    if (!state.settings.hasKey) TextButton(onClick = { vm.open(Screen.SETTINGS) }, Modifier.fillMaxWidth().padding(horizontal = 10.dp)) { Text("Gemini 키를 넣으면 질문도 할 수 있습니다") }
+    else if (!typing) QuickQuestions(state, vm)
     var text by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val ready = text.isNotBlank() && !state.answering
@@ -477,33 +413,48 @@ private fun AskBar(state: UiState, vm: GameViewModel, typing: Boolean) {
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary), maxLines = 3,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
     ) { field ->
-        Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).border(1.dp, colors.outline, RoundedCornerShape(14.dp)).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(colors.surfaceContainer, RoundedCornerShape(24.dp)).border(if (state.hearing != null) 2.dp else 1.dp, if (state.hearing != null) colors.primary else colors.outlineVariant, RoundedCornerShape(24.dp)).padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            val hearing = state.hearing
             Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                if (text.isEmpty()) Text("코치에게 묻기 · “왼쪽 마를 올려줘”", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (hearing != null) { Text(hearing.ifEmpty { "듣고 있습니다. 말씀하세요." }, color = colors.primary, style = MaterialTheme.typography.bodyLarge); return@Box }
+                if (text.isEmpty()) Text(state.earNote ?: "“왼쪽 마를 올려줘”", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 field()
             }
-            TextButton(onClick = ::send, enabled = ready) { Text("보내기") }
+            Box(Modifier.padding(3.dp)) {
+                if (text.isBlank() || hearing != null) MicButton(state, vm, 42.dp)
+                else FilledIconButton(onClick = ::send, Modifier.size(42.dp), enabled = ready) { Glyph(R.drawable.ic_send, "보내기", Modifier.size(20.dp)) }
+            }
         }
     }
 }
 
 @Composable
+private fun RowScope.Act(icon: Int, label: String, enabled: Boolean = true, strong: Boolean = false, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Button(
+        onClick, Modifier.weight(1f).height(44.dp), enabled, RoundedCornerShape(14.dp),
+        ButtonDefaults.buttonColors(containerColor = if (strong) c.primary else c.secondaryContainer, contentColor = if (strong) c.onPrimary else c.onSecondaryContainer,
+            disabledContainerColor = c.secondaryContainer.copy(alpha = 0.5f)),
+        contentPadding = PaddingValues(horizontal = 6.dp),
+    ) {
+        Glyph(icon, null, Modifier.size(18.dp))
+        Text(" $label", maxLines = 1, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
 private fun Actions(state: UiState, vm: GameViewModel, onPass: () -> Unit) {
-    val tight = PaddingValues(horizontal = 6.dp)
     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val cell = Modifier.weight(1f).height(46.dp)
+        val showing = state.preview != null
         if (state.phase == Phase.REVIEW) {
-            FilledTonalButton(onClick = vm::togglePreview, cell, contentPadding = tight) { Text(if (state.preview != null) "멈춤" else "나은 수순", maxLines = 1) }
-            OutlinedButton(onClick = vm::keepMove, cell, contentPadding = tight) { Text("그대로 두기", maxLines = 1) }
-            Button(onClick = vm::undo, cell, contentPadding = tight) { Text("다시 두기", maxLines = 1) }
+            Act(if (showing) R.drawable.ic_stop else R.drawable.ic_play, if (showing) "멈춤" else "나은 수순", onClick = vm::togglePreview)
+            Act(R.drawable.ic_check, "그대로", onClick = vm::keepMove)
+            Act(R.drawable.ic_undo, "다시 두기", strong = true, onClick = vm::undo)
         } else {
-            if (state.report == null) {
-                FilledTonalButton(onClick = vm::hint, cell, enabled = state.phase == Phase.USER_TURN && !state.hintWanted && state.active.mode == LearnMode.PRACTICE, contentPadding = tight) { Text("힌트", maxLines = 1) }
-            } else {
-                FilledTonalButton(onClick = vm::togglePreview, cell, contentPadding = tight) { Text(if (state.preview != null) "멈춤" else "예상 수순", maxLines = 1) }
-            }
-            OutlinedButton(onClick = vm::undo, cell, enabled = vm.canUndo, contentPadding = tight) { Text("무르기", maxLines = 1) }
-            OutlinedButton(onClick = onPass, cell, enabled = vm.canPass, contentPadding = tight) { Text("한수쉼", maxLines = 1) }
+            if (state.report == null) Act(R.drawable.ic_hint, "힌트", state.phase == Phase.USER_TURN && !state.hintWanted && state.active.mode == LearnMode.PRACTICE, onClick = vm::hint)
+            else Act(if (showing) R.drawable.ic_stop else R.drawable.ic_play, if (showing) "멈춤" else "예상 수순", onClick = vm::togglePreview)
+            Act(R.drawable.ic_undo, "무르기", vm.canUndo, onClick = vm::undo)
+            Act(R.drawable.ic_pause, "한수쉼", vm.canPass, onClick = onPass)
         }
     }
 }
@@ -520,7 +471,7 @@ fun SettingsScreen(state: UiState, vm: GameViewModel) {
             UpdateGroup(state.update, vm)
             Group("AI 코치 (Google Gemini)") {
                 Text(
-                    if (v.hasKey) "API 키가 이 휴대폰에 암호화되어 저장되어 있습니다." else "API 키를 넣으면 코치와 대화하며 둘 수 있고, 해설도 더 자연스러워집니다. 키가 없어도 기본 해설은 나옵니다.",
+                    if (v.hasKey) "API 키가 이 휴대폰에 암호화되어 저장되어 있습니다." else "API 키를 넣으면 코치에게 질문할 수 있고, 해설도 더 자연스러워집니다. 말로 두기와 기본 해설은 키가 없어도 됩니다.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
@@ -544,19 +495,22 @@ fun SettingsScreen(state: UiState, vm: GameViewModel) {
                 CoachModel.entries.forEach { m -> Choice(v.model == m, "${m.label} · ${m.id}", m.description) { vm.setSettings(v.copy(model = m)) } }
             }
             Group("기물 글자") {
-                Chips(listOf(true, false), v.hanja, { if (it) "한자  車 馬 包" else "한글  차 마 포" }) { vm.setSettings(v.copy(hanja = it)) }
-                Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    PieceType.entries.forEach { t -> PieceIcon(Piece(Side.CHO, t), v.hanja, Modifier.size(40.dp)) }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf(true, false).forEach { h ->
+                        Pick(v.hanja == h, { vm.setSettings(v.copy(hanja = h)) }, Modifier.weight(1f)) {
+                            Row { listOf(PieceType.KING, PieceType.CHARIOT, PieceType.HORSE).forEach { PieceIcon(Piece(state.config.side, it), h, Modifier.size(38.dp)) } }
+                            Text(if (h) "한자" else "한글", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
+            Group("음성") {
+                Toggle(v.speak, "코치의 말 읽어 주기", vm::toggleSpeak)
+                Text("‘말로 두기’ 화면에서 상대의 수와 코치의 답을 소리로 들려줍니다. 마이크는 단추를 눌렀을 때만 켜지고, 받아 적기는 휴대폰의 음성 인식(보통 Google)이 맡습니다.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Group("말 놓는 소리") {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).toggleable(v.soundOn, role = Role.Switch) { vm.toggleSound() },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("소리 내기", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    Switch(v.soundOn, onCheckedChange = null, Modifier.padding(vertical = 8.dp))
-                }
+                Toggle(v.soundOn, "소리 내기", vm::toggleSound)
                 if (v.soundOn) Chips(MoveSound.entries, v.sound, { it.label }, vm::setSound)
                 Text(if (v.soundOn) "누르면 바로 들려줍니다. 크기는 휴대폰의 미디어 음량을 따릅니다." else "대국 화면 위쪽의 스피커 버튼으로도 켜고 끌 수 있습니다.", Modifier.padding(top = 2.dp),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -571,7 +525,7 @@ fun SettingsScreen(state: UiState, vm: GameViewModel) {
             }
             Group("정보") {
                 Text(
-                    "앱 소스: ${UpdateClient.REPOSITORY} (GPL-3.0)\n장기 엔진: Fairy-Stockfish 14.0.1 XQ (GPL-3.0)\n말 글꼴: Noto Serif KR, Noto Sans KR (OFL-1.1)\n말 놓는 소리: taure의 녹음(CC0)을 MerciHanrim/janggi에서 가져옴, 탁은 pum005/hansu-janggi (GPL-3.0), 딱은 nakyung123/janggi-frontend (GPL-3.0)",
+                    "앱 소스: ${UpdateClient.REPOSITORY} (GPL-3.0)\n장기 엔진: Fairy-Stockfish 14.0.1 XQ (GPL-3.0)\n말 글꼴: Noto Serif KR, Noto Sans KR (OFL-1.1)\n단추 그림: Material Icons (Apache-2.0)\n말 놓는 소리: taure의 녹음(CC0)을 MerciHanrim/janggi에서 가져옴, 탁은 pum005/hansu-janggi (GPL-3.0), 딱은 nakyung123/janggi-frontend (GPL-3.0)",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 TextButton(onClick = { vm.open(Screen.LICENSE) }, contentPadding = PaddingValues(0.dp)) { Text("오픈소스 라이선스 보기") }

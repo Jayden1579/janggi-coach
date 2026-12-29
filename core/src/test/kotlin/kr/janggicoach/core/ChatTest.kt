@@ -81,6 +81,7 @@ class RetryTest {
         assertTrue("서버가 알려 준 시간만큼 쉰다", System.nanoTime() - started > 200_000_000)
         ask(listOf(1, 1), busy).let { (r, n) -> assertTrue(r.exceptionOrNull()!!.message!!.contains("1분")); assertEquals(3, n) }
         ask(listOf(1, 1), 429 to "GenerateRequestsPerDayPerProject").let { (r, n) -> assertTrue(r.exceptionOrNull()!!.message!!.contains("오늘")); assertEquals("하루 한도는 다시 보내지 않는다", 1, n) }
+        ask(listOf(1, 1), 429 to "Your project has exceeded its monthly spending cap.").let { (r, n) -> assertTrue(r.exceptionOrNull()!!.message!!.contains("이번 달")); assertEquals(1, n) }
     }
 }
 
@@ -107,7 +108,7 @@ class ChatTest {
                 say("화면으로 수순을 보여 드릴게요."), say("17 졸을 27로 두는 수가 좋습니다."),
                 say("네, 17 졸을 27로 두겠습니다."), call("play_move", JSONObject().put("move", "1727")), say("네, 17 졸을 27로 두겠습니다."),
             ).use { f ->
-                assertEquals("17 졸을 27로 옮기면 됩니다.", chat.ask(f.client, "17 졸을 옆으로 두면?", ChatScene(g, a)) { checks++ }.text)
+                assertEquals("17 졸을 27로 옮기면 됩니다.", chat.ask(f.client, "17 졸을 옆으로 두면?", ChatScene(g, a), onCheck = { checks++ }).text)
                 assertEquals(1, checks)
                 val r = result(f.requests[1]) as JSONObject
                 assertTrue(r.toString(), r.getString("평가").isNotBlank() && r.getString("이_수순_뒤_승리_확률").endsWith("%") && r.getJSONArray("그다음_가장_좋은_수순").length() >= 2)
@@ -131,6 +132,34 @@ class ChatTest {
         }
     }
 
+    @Test fun `갈 자리의 확률 차이가 작으면 묻고 크면 둔다`() {
+        TestSupport.engine(2).use { e ->
+            val coach = Coach(e, Side.CHO)
+            fun pick(from: String, vararg to: String) = call("choose_square", JSONObject().put("from", from).put("to", JSONArray(to.toList())))
+            fun play(m: String) = call("play_move", JSONObject().put("move", m))
+            val even = Game.start(Setup.MA_SANG_SANG_MA, Setup.MA_SANG_SANG_MA)
+            FakeGemini(pick("37", "27", "47"), play("3747"), say("어디로 옮길까요?")).use { f ->
+                val r = CoachChat(coach, Difficulty.BEGINNER).ask(f.client, "저 졸 좀 부탁해", ChatScene(even, coach.analyse(even, 400)))
+                println(result(f.requests[1]))
+                assertTrue((result(f.requests[1]) as JSONObject).getString("결정").contains("묻는다"))
+                assertTrue("물어야 할 때는 두지 못하게 막는다", (result(f.requests[2]) as String).contains("물어야"))
+                assertEquals(emptyList<ChatAction>(), r.actions)
+            }
+            // 55로 가면 병에게 차가 잡힌다.
+            val sharp = Game.from(Board.fromFen("3k5/r8/9/4p4/8R/9/4P4/9/3K5/9"), Side.CHO)
+            val trusted = call("choose_square", JSONObject().put("from", "37").put("to", JSONArray(listOf("27", "47"))).put("best", true))
+            FakeGemini(trusted, play("3747"), say("두겠습니다.")).use { f ->
+                val r = CoachChat(coach, Difficulty.BEGINNER).ask(f.client, "저 졸 좀 부탁해", ChatScene(even, coach.analyse(even, 400)))
+                assertEquals("맡기면 차이가 작아도 둔다", 1, r.actions.size)
+            }
+            FakeGemini(pick("95", "55", "85"), play("9585"), say("두겠습니다.")).use { f ->
+                val r = CoachChat(coach, Difficulty.BEGINNER).ask(f.client, "네가 골라 봐", ChatScene(sharp, coach.analyse(sharp, 400)))
+                assertTrue((result(f.requests[1]) as JSONObject).getString("결정").contains("묻지 말고"))
+                assertEquals(listOf(ChatAction.Play(Move.fromLabels("9585"))), r.actions)
+            }
+        }
+    }
+
     @Test fun `무르고 다른 수를 두는 일과 빠진 상대 차례`() {
         TestSupport.engine(2).use { e ->
             val coach = Coach(e, Side.CHO)
@@ -139,9 +168,12 @@ class ChatTest {
             FakeGemini(call("take_back"), call("play_move", JSONObject().put("move", "9787")), say("무르고 새로 두겠습니다."),
                 call("take_back"), say("무를 수 없습니다."), call("keep_move"), say("그대로 두겠습니다.")).use { f ->
                 val chat = CoachChat(coach, Difficulty.BEGINNER)
-                assertEquals(listOf(ChatAction.Undo, ChatAction.Play(Move.fromLabels("9787"))), chat.ask(f.client, "무르고 97 졸을 87로", ChatScene(g, null, undone = start)).actions)
-                assertEquals(emptyList<ChatAction>(), chat.ask(f.client, "무르기", ChatScene(start, null)).actions)
-                assertEquals(listOf(ChatAction.Keep), chat.ask(f.client, "그냥 둘래", ChatScene(start, null, reviewing = true)).actions)
+                assertEquals(listOf(ChatAction.Undo, ChatAction.Play(Move.fromLabels("9787"))), chat.ask(f.client, "무르고 더 나은 수로 두자", ChatScene(g, null, undone = start)).actions)
+                assertEquals(emptyList<ChatAction>(), chat.ask(f.client, "처음으로 돌아가자", ChatScene(start, null)).actions)
+                assertEquals(listOf(ChatAction.Keep), chat.ask(f.client, "난 이게 마음에 들어", ChatScene(start, null, reviewing = true)).actions)
+            }
+            FakeGemini(call("play_move", JSONObject().put("move", "1727")), say("끝난 대국입니다.")).use { f ->
+                assertEquals("기권한 판에는 두지 않는다", emptyList<ChatAction>(), CoachChat(coach, Difficulty.BEGINNER).ask(f.client, "두자", ChatScene(start, null, over = true)).actions)
             }
             val l = coach.lookAhead(start, listOf(Move.fromLabels("1727"), Move.fromLabels("9787")), null, Difficulty.BEGINNER, 300)
             val told = l.facts.getJSONArray("가정한_수순")
@@ -163,13 +195,13 @@ class ChatTest {
             repeat(3) { g = g.play(coach.analyse(g, 300).best.pv.first()); g = g.play(opp.chooseMove(g, Difficulty.BEGINNER)) }
             val a = coach.analyse(g, 1200)
             val chat = CoachChat(coach, Difficulty.BEGINNER)
-            val client = GeminiClient(key!!, CoachModel.STANDARD)
+            val client = GeminiClient(key!!, CoachModel.LITE)
             val scene = ChatScene(g, a, JSONObject().put("상태", "사용자가 둘 차례"), undone = g.undo(2))
             println("추천 ${coach.describe(g, a.best.pv.first())}")
             fun ask(q: String): ChatReply {
                 var checks = 0
                 val t0 = System.nanoTime()
-                val r = chat.ask(client, q, scene) { checks++ }
+                val r = chat.ask(client, q, scene, onCheck = { checks++ })
                 println("▶ $q\n◀ ${r.text}\n   [${(System.nanoTime() - t0) / 1_000_000}ms, 엔진 확인 ${checks}번, 동작 ${r.actions}, 보여 줄 수 ${r.show.size}]")
                 return r
             }
