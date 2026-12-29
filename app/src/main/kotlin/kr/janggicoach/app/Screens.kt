@@ -479,7 +479,7 @@ private fun AskBar(state: UiState, vm: GameViewModel, typing: Boolean) {
     ) { field ->
         Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).border(1.dp, colors.outline, RoundedCornerShape(14.dp)).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                if (text.isEmpty()) Text("코치에게 묻기 · “28 마를 47로 두자”", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (text.isEmpty()) Text("코치에게 묻기 · “왼쪽 마를 올려줘”", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 field()
             }
             TextButton(onClick = ::send, enabled = ready) { Text("보내기") }

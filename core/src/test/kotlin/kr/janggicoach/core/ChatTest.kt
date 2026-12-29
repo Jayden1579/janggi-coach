@@ -60,6 +60,30 @@ private class FakeGemini(vararg replies: JSONArray) : AutoCloseable {
     override fun close() = server.stop(0)
 }
 
+class RetryTest {
+    private fun ask(waits: List<Long>, vararg replies: Pair<Int, String>): Pair<Result<JSONObject>, Int> {
+        var n = 0
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { x ->
+            x.requestBody.readBytes()
+            val (code, text) = replies[minOf(n++, replies.size - 1)]
+            val out = text.toByteArray()
+            x.sendResponseHeaders(code, out.size.toLong()); x.responseBody.use { it.write(out) }
+        }
+        server.start()
+        return try { runCatching { GeminiClient("시험", CoachModel.STANDARD, "http://127.0.0.1:${server.address.port}", waits).generate(JSONObject()) } to n } finally { server.stop(0) }
+    }
+
+    @Test fun `1분 한도에 걸리면 기다렸다가 다시 보낸다`() {
+        val busy = 429 to """{"error":{"message":"GenerateRequestsPerMinutePerProject","details":[{"retryDelay":"0.2s"}]}}"""
+        val started = System.nanoTime()
+        ask(listOf(1, 1), busy, 200 to "{}").let { (r, n) -> assertTrue(r.isSuccess); assertEquals(2, n) }
+        assertTrue("서버가 알려 준 시간만큼 쉰다", System.nanoTime() - started > 200_000_000)
+        ask(listOf(1, 1), busy).let { (r, n) -> assertTrue(r.exceptionOrNull()!!.message!!.contains("1분")); assertEquals(3, n) }
+        ask(listOf(1, 1), 429 to "GenerateRequestsPerDayPerProject").let { (r, n) -> assertTrue(r.exceptionOrNull()!!.message!!.contains("오늘")); assertEquals("하루 한도는 다시 보내지 않는다", 1, n) }
+    }
+}
+
 class ChatTest {
     private fun say(t: String) = JSONArray().put(JSONObject().put("text", t))
     private fun call(name: String, args: JSONObject = JSONObject()) =

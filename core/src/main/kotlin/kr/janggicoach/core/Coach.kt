@@ -406,16 +406,38 @@ class Coach(private val engine: UciEngine, private val viewer: Side) {
 
     private fun effectTexts(b: Board, m: Move) = JSONArray(tactics.effects(b, m).take(3).map { it.text })
 
+    /** 사용자가 보는 화면에서 왼쪽부터 센 자리. 한으로 두면 판이 뒤집혀 보인다. */
+    private fun screenX(sq: Int) = if (viewer == Side.CHO) Sq.col(sq) else 8 - Sq.col(sq)
+    private fun screenY(sq: Int) = if (viewer == Side.CHO) Sq.row(sq) else 9 - Sq.row(sq)
+
+    /** 사용자의 화면에서 본 움직임. "앞으로 두 칸, 오른쪽으로 한 칸" */
+    private fun direction(m: Move): String {
+        val dx = screenX(m.to) - screenX(m.from)
+        val dy = screenY(m.to) - screenY(m.from)
+        return listOfNotNull(
+            if (dy < 0) "위로 ${-dy}칸" else if (dy > 0) "아래로 ${dy}칸" else null,
+            if (dx < 0) "왼쪽으로 ${-dx}칸" else if (dx > 0) "오른쪽으로 ${dx}칸" else null,
+        ).joinToString(" ")
+    }
+
+    /** 같은 기물끼리 화면 왼쪽부터 늘어놓은 것. "왼쪽 마"가 어느 말인지 여기서 찾는다. */
+    private fun fromLeft(b: Board, side: Side) = JSONObject().apply {
+        b.squaresOf(side).groupBy { b[it]!!.name }.forEach { (name, all) ->
+            put(name, JSONArray(all.sortedWith(compareBy({ screenX(it) }, { screenY(it) })).map { tactics.ref(b, it) }))
+        }
+    }
+
     /** 지금 판을 글로 옮긴 자료 */
     fun position(game: Game, a: Analysis?, level: Difficulty): JSONObject {
         val b = game.board
-        fun pieces(side: Side) = JSONArray(b.squaresOf(side).map { tactics.ref(b, it) })
         val recent = maxOf(0, game.ply - 6)
         return JSONObject()
             .put("우리_진영", viewer.label)
             .put("차례", if (game.result != null) "대국이 끝남" else who(game.turn))
-            .put("우리_기물", pieces(viewer))
-            .put("상대_기물", pieces(viewer.other))
+            .put("우리_기물_화면_왼쪽부터", fromLeft(b, viewer))
+            .put("상대_기물_화면_왼쪽부터", fromLeft(b, viewer.other))
+            .put("화면_방향", if (viewer == Side.CHO) "왼쪽이 세로줄 1, 오른쪽이 세로줄 9. 우리 기물은 위로 올라가며 가로줄 번호가 작아짐"
+                else "판이 뒤집혀 보여 왼쪽이 세로줄 9, 오른쪽이 세로줄 1. 우리 기물은 위로 올라가며 가로줄 번호가 커짐")
             .put("최근_수순", JSONArray(game.moves.drop(recent).mapIndexed { i, m -> tactics.describe(game.boardAt(recent + i), m) }))
             .apply {
                 if (game.inCheck) put("장군", "${who(game.turn)} 궁이 장군을 받고 있음")
@@ -455,7 +477,7 @@ class Coach(private val engine: UciEngine, private val viewer: Side) {
         val to = (if (p.side == game.turn) game.legalMoves().filter { it.from == sq } else b.legalMovesFrom(sq)).filter { !it.isPass }
         val name = tactics.ref(b, sq)
         return if (to.isEmpty()) "${Josa.eun(name)} 지금 갈 수 있는 곳이 없음"
-        else "${Josa.i(name)} 갈 수 있는 곳: " + to.joinToString(", ") { m -> "${Josa.eul("${Sq.label(sq)} ${p.name}")} ${Josa.ro(Sq.label(m.to))}" + (b[m.to]?.let { "(${tactics.ref(b, m.to)} 잡기)" } ?: "") }
+        else "${Josa.i(name)} 갈 수 있는 곳: " + to.joinToString(", ") { m -> "${Josa.eul("${Sq.label(sq)} ${p.name}")} ${Josa.ro(Sq.label(m.to))}(화면에서 ${direction(m)})" + (b[m.to]?.let { "(${tactics.ref(b, m.to)} 잡기)" } ?: "") }
     }
 
     /** [moves]를 차례로 두었다고 가정하고 그 뒤를 본다. 빠진 상대 차례는 엔진의 예상 수로 채운다. */

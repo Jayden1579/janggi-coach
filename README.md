@@ -1,6 +1,6 @@
 # 장기 코치
 
-장기를 한 수씩 배우는 안드로이드 앱. 수는 엔진이 계산하고, 이유는 분석 코드가 판에서 뽑아내고, LLM은 그 사실을 풀어 설명하기만 한다. Gemini 키를 넣으면 코치와 말로 묻고 답하며 둘 수 있다("왜 그렇게 둬?", "그다음 수는?", "28 마를 47로 두자", "무를래").
+장기를 한 수씩 배우는 안드로이드 앱. 수는 엔진이 계산하고, 이유는 분석 코드가 판에서 뽑아내고, LLM은 그 사실을 풀어 설명하기만 한다. Gemini 키를 넣으면 코치와 말로 묻고 답하며 둘 수 있다("왜 그렇게 둬?", "그다음 수는?", "왼쪽 마를 올려줘", "무를래").
 
 <img src="docs/board.png" width="320" alt="장기 코치의 추천 화면">
 
@@ -45,7 +45,7 @@ APK는 `app/build/outputs/apk/release/app-release.apk`에 생긴다. 디버그 �
 3. APK 이름을 `janggi-coach-<버전>.apk`로 바꾸고 태그 `v<버전>`으로 배포판을 만든다. 배포판 설명은 앱의 업데이트 칸에 그대로 보인다.
 
 ```powershell
-gh release create v1.5 janggi-coach-1.5.apk --title "장기 코치 1.5" --notes "바뀐 점"
+gh release create v1.6 janggi-coach-1.6.apk --title "장기 코치 1.6" --notes "바뀐 점"
 ```
 
 엔진을 다시 컴파일하려면 NDK r27c를 설치하고 Git Bash에서 `engine/build_engine.sh`를 실행한다.

@@ -18,13 +18,31 @@ enum class CoachModel(val id: String, val label: String, val description: String
 }
 
 /** Gemini API에 요청을 보내고 답을 받는다. 오류는 화면에 보여 줄 수 있는 말로 바꾼다. */
-class GeminiClient(private val apiKey: String, private val model: CoachModel, private val baseUrl: String = GeminiCoach.DEFAULT_URL) {
+class GeminiClient(
+    private val apiKey: String,
+    private val model: CoachModel,
+    private val baseUrl: String = GeminiCoach.DEFAULT_URL,
+    /** 1분 한도에 걸렸을 때 쉬었다가 다시 보낼 간격 */
+    private val waitsMs: List<Long> = listOf(4_000, 8_000, 15_000),
+) {
+    private class BusyException(val retryMs: Long?) : IOException()
 
     fun generate(body: JSONObject): JSONObject {
         model.thinking?.let {
             val config = body.optJSONObject("generationConfig") ?: JSONObject().also { c -> body.put("generationConfig", c) }
             config.put("thinkingConfig", JSONObject().put("thinkingLevel", it))
         }
+        for (wait in waitsMs) {
+            try {
+                return send(body)
+            } catch (e: BusyException) {
+                Thread.sleep(maxOf(wait, minOf(e.retryMs ?: 0, 20_000)))
+            }
+        }
+        return try { send(body) } catch (e: BusyException) { throw CoachApiException("짧은 시간에 너무 많이 물었습니다. 1분쯤 뒤에 다시 시도해 주세요.", true) }
+    }
+
+    private fun send(body: JSONObject): JSONObject {
         val conn = URL("$baseUrl/v1beta/models/${model.id}:generateContent").openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
@@ -37,6 +55,9 @@ class GeminiClient(private val apiKey: String, private val model: CoachModel, pr
             val code = conn.responseCode
             if (code != 200) {
                 val text = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code == 429 && !text.contains("PerDay")) {
+                    throw BusyException(Regex("\"retryDelay\"\\s*:\\s*\"([\\d.]+)s\"").find(text)?.groupValues?.get(1)?.toDoubleOrNull()?.let { (it * 1000).toLong() })
+                }
                 throw httpError(code, text)
             }
             return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
@@ -48,6 +69,8 @@ class GeminiClient(private val apiKey: String, private val model: CoachModel, pr
             throw CoachApiException("AI 코치의 응답이 늦습니다. 잠시 후 다시 시도해 주세요.", true)
         } catch (e: CoachApiException) {
             throw e
+        } catch (e: BusyException) {
+            throw e
         } catch (e: IOException) {
             throw CoachApiException("AI 코치에 연결하지 못했습니다.", true)
         } finally {
@@ -58,7 +81,7 @@ class GeminiClient(private val apiKey: String, private val model: CoachModel, pr
     private fun httpError(code: Int, body: String): CoachApiException = when {
         code == 401 || code == 403 || body.contains("API_KEY_INVALID") || body.contains("API key not valid") ->
             CoachApiException("API 키가 올바르지 않습니다. 설정에서 다시 확인해 주세요.")
-        code == 429 -> CoachApiException("사용 한도를 넘었습니다. 잠시 후 다시 시도해 주세요.", true)
+        code == 429 -> CoachApiException("오늘의 Gemini 사용 한도를 다 썼습니다. 내일 다시 시도하거나 설정에서 다른 모델을 골라 주세요.", true)
         code == 404 -> CoachApiException("선택한 AI 모델을 쓸 수 없습니다. 설정에서 다른 모델을 골라 주세요.")
         code >= 500 -> CoachApiException("AI 서버가 잠시 응답하지 않습니다.", true)
         else -> CoachApiException("AI 코치 요청이 거절되었습니다(오류 $code).")
