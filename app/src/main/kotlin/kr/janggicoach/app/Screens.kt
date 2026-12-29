@@ -1,6 +1,11 @@
 package kr.janggicoach.app
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,23 +16,27 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -35,8 +44,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -58,15 +67,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
@@ -74,12 +89,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kr.janggicoach.core.Board
+import kr.janggicoach.core.Coach
 import kr.janggicoach.core.CoachModel
+import kr.janggicoach.core.CoachReport
 import kr.janggicoach.core.Difficulty
 import kr.janggicoach.core.EndReason
-import kr.janggicoach.core.Grade
+import kr.janggicoach.core.Explanation
 import kr.janggicoach.core.HAN_BONUS
-import kr.janggicoach.core.Move
 import kr.janggicoach.core.Piece
 import kr.janggicoach.core.PieceType
 import kr.janggicoach.core.ReportKind
@@ -186,23 +202,27 @@ fun GameScreen(state: UiState, vm: GameViewModel) {
                 }
             }
         }
+        // 글을 쓰는 동안에는 판과 대화만 남긴다.
+        val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             if (maxWidth > maxHeight) {
-                val w = min(maxWidth * 0.55f, (maxHeight - 64.dp) * BOARD_RATIO)
+                val w = min(maxWidth * 0.55f, (maxHeight - 90.dp) * BOARD_RATIO)
                 Row(Modifier.fillMaxSize()) {
-                    Column(Modifier.width(w).fillMaxHeight()) { BoardArea(state, vm) }
+                    Column(Modifier.width(w).fillMaxHeight()) { BoardArea(state, vm, typing) }
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         CoachPanel(state, vm, Modifier.weight(1f))
-                        Actions(state, vm) { ask = Ask.PASS }
+                        AskBar(state, vm, typing)
+                        if (!typing) Actions(state, vm) { ask = Ask.PASS }
                     }
                 }
             } else {
                 // 작은 화면에서도 해설 칸이 최소한 보이도록 판의 크기를 줄인다.
-                val w = min(maxWidth - 12.dp, (maxHeight - 290.dp).coerceAtLeast(220.dp) * BOARD_RATIO)
+                val w = min(maxWidth - 12.dp, (maxHeight - if (typing) 200.dp else 385.dp).coerceAtLeast(220.dp) * BOARD_RATIO)
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Column(Modifier.width(w)) { BoardArea(state, vm) }
+                    Column(Modifier.width(w)) { BoardArea(state, vm, typing) }
                     CoachPanel(state, vm, Modifier.weight(1f))
-                    Actions(state, vm) { ask = Ask.PASS }
+                    AskBar(state, vm, typing)
+                    if (!typing) Actions(state, vm) { ask = Ask.PASS }
                 }
             }
         }
@@ -241,13 +261,13 @@ private enum class Ask(val title: String, val body: String, val confirm: String)
 }
 
 @Composable
-private fun BoardArea(state: UiState, vm: GameViewModel) {
+private fun BoardArea(state: UiState, vm: GameViewModel, typing: Boolean) {
     val g = state.game ?: return
     val me = state.active.side
     val preview = state.preview
     val report = state.report
     val board = preview?.board ?: g.board
-    PlayerStrip(board, me.other, "상대", state.phase == Phase.AI_THINKING, if (state.phase == Phase.AI_THINKING) "생각하는 중" else null)
+    if (!typing) PlayerStrip(board, me.other, "상대", state.phase == Phase.AI_THINKING, if (state.phase == Phase.AI_THINKING) "생각하는 중" else null)
     BoardView(
         board = board,
         viewer = me,
@@ -272,90 +292,199 @@ private fun BoardArea(state: UiState, vm: GameViewModel) {
         turn -> "내 차례"
         state.phase == Phase.CHECKING -> "둔 수를 살펴보는 중"
         else -> null
-    }, state.standing)
+    })
+    if (!typing) WinRow(state)
 }
 
 @Composable
-private fun PlayerStrip(board: Board, side: Side, who: String, active: Boolean, status: String?, standing: String? = null) {
+private fun PlayerStrip(board: Board, side: Side, who: String, active: Boolean, status: String?) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(9.dp).clip(CircleShape).background(if (side == Side.CHO) BoardColors.cho else BoardColors.han))
         Spacer(Modifier.width(6.dp))
         val pts = board.points(side).let { if (side == Side.HAN) "${it + HAN_BONUS}" else "$it" }
         Text("$who(${side.label}) ${pts}점", style = MaterialTheme.typography.bodyMedium, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
-        standing?.let { Text("  ·  $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Spacer(Modifier.weight(1f))
         status?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium) }
     }
 }
 
+/** 승리 확률과, 마지막으로 둔 두 수가 그것을 움직인 정도 */
+@Composable
+private fun WinRow(state: UiState) {
+    val me = state.active.side
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("승리 확률 ", style = MaterialTheme.typography.bodyMedium, color = muted)
+            Text(state.win?.let(Coach::percent) ?: "계산 중", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            val shifts = listOfNotNull(state.myShift?.let { "내 수 $it" }, state.rivalShift?.let { "상대 수 $it" })
+            Text(shifts.joinToString("  ·  "), style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = 1)
+        }
+        val part by animateFloatAsState(state.win?.toFloat() ?: 0.5f, label = "승리 확률")
+        fun color(side: Side) = if (side == Side.CHO) BoardColors.cho else BoardColors.han
+        val known = if (state.win == null) 0.25f else 1f
+        Canvas(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(4.dp).clip(CircleShape)) {
+            drawRect(color(me.other).copy(alpha = 0.35f * known))
+            drawRect(color(me).copy(alpha = known), size = size.copy(width = size.width * part))
+        }
+    }
+}
+
+/** 둔 수, 해설, 묻고 답한 말이 차례로 쌓이는 칸 */
 @Composable
 private fun CoachPanel(state: UiState, vm: GameViewModel, modifier: Modifier) {
-    val scroll = rememberScrollState()
-    LaunchedEffect(state.report) { scroll.scrollTo(0) }
+    val list = rememberLazyListState()
+    val chat = state.chat
+    // 내가 마지막으로 한 일(둔 수나 질문)이 맨 위에 오게 한다. 그 아래로 평가, 상대 수, 해설이 이어진다.
+    LaunchedEffect(chat.lastOrNull()) {
+        val at = chat.indexOfLast { it is ChatItem.Asked || it is ChatItem.Moved && it.mine }
+        if (chat.isNotEmpty()) list.animateScrollToItem(if (at < 0) chat.lastIndex else at)
+    }
     Surface(modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), RoundedCornerShape(14.dp), MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 14.dp, vertical = 12.dp)) {
-            val e = state.explanation
-            val r = state.report
-            when {
-                state.engineError != null -> {
-                    Text("엔진 오류: ${state.engineError}", color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = vm::retry) { Text("다시 시도") }
-                }
+        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(chat, key = { it.id }) { ChatRow(it, state) }
+            item(key = "status") { PanelStatus(state, vm) }
+        }
+    }
+}
 
-                e != null && r != null -> {
-                    Text(e.headline, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                        color = if (r.kind == ReportKind.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                    r.kind.sections.zip(e.sections).forEachIndexed { i, (title, body) ->
-                        Spacer(Modifier.height(10.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            val arrow = when {
-                                i == 0 && r.threatMove != null -> BoardColors.threat
-                                i == 1 && !r.best.isPass -> BoardColors.advice
-                                else -> null
-                            }
-                            arrow?.let {
-                                Box(Modifier.width(16.dp).height(5.dp).clip(CircleShape).background(it))
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Text(body, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyLarge, lineHeight = 24.sp)
-                    }
-                    if (state.explaining) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                        Text("  AI 코치가 해설을 다듬는 중", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else Text(
-                        state.coachNote ?: if (e.fromAi) "AI 해설 · 엔진이 계산한 사실로 확인함" else "기본 해설",
-                        Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+@Composable
+private fun ChatRow(item: ChatItem, state: UiState) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    when (item) {
+        is ChatItem.Moved -> Column {
+            Row {
+                Text(item.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = muted)
+                item.grade?.let {
+                    Text(it.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+                        color = if (it.needsReview) MaterialTheme.colorScheme.error else if (it.rises) BoardColors.advice else MaterialTheme.colorScheme.onSurface)
                 }
+            }
+            item.shift?.let { Text("승리 확률 $it", style = MaterialTheme.typography.bodySmall, color = muted) }
+        }
 
-                state.phase == Phase.OVER -> Text("대국이 끝났습니다. 무르기로 돌아가 다르게 두어 볼 수 있습니다.")
-                state.phase == Phase.AI_THINKING -> {
-                    GradeLine(state.lastGrade)
-                    Text("상대가 다음 수를 고르고 있습니다.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                state.phase == Phase.CHECKING -> Text("방금 둔 수를 최선의 수와 비교하고 있습니다.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else -> {
-                    GradeLine(state.lastGrade)
-                    Text(
-                        when {
-                            state.active.mode == LearnMode.GUIDED || state.hintWanted -> "국면을 분석하고 있습니다."
-                            else -> "먼저 직접 생각해서 두어 보세요. 막히면 ‘힌트’를 누르세요."
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+        is ChatItem.Coached -> {
+            val now = state.report === item.report
+            var open by remember(now) { mutableStateOf(now) }
+            if (open) ExplanationCard(item.report, if (now) state.explanation ?: item.explanation else item.explanation, state, now)
+            else Text("코치: ${item.explanation.headline}", Modifier.fillMaxWidth().clickable(onClickLabel = "해설 펼치기") { open = true },
+                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        }
+
+        is ChatItem.Asked -> Box(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
+            Surface(Modifier.padding(start = 40.dp), RoundedCornerShape(14.dp), MaterialTheme.colorScheme.primaryContainer) {
+                Text(item.text, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+
+        is ChatItem.Told -> if (item.text != null) {
+            Text(item.text, style = MaterialTheme.typography.bodyLarge, lineHeight = 24.sp,
+                color = if (item.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+        } else Working(if (item.checking) "엔진으로 수를 확인하는 중" else "생각하는 중")
+
+        is ChatItem.Notice -> Text(item.text, style = MaterialTheme.typography.bodySmall, color = muted)
+    }
+}
+
+@Composable
+private fun Working(text: String) = Row(verticalAlignment = Alignment.CenterVertically) {
+    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+    Text("  $text", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun ExplanationCard(r: CoachReport, e: Explanation, state: UiState, now: Boolean) = Column {
+    Text(e.headline, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+        color = if (r.kind == ReportKind.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+    r.kind.sections.zip(e.sections).forEachIndexed { i, (title, body) ->
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val arrow = when {
+                !now -> null
+                i == 0 && r.threatMove != null -> BoardColors.threat
+                i == 1 && !r.best.isPass -> BoardColors.advice
+                else -> null
+            }
+            arrow?.let {
+                Box(Modifier.width(16.dp).height(5.dp).clip(CircleShape).background(it))
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(body, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyLarge, lineHeight = 24.sp)
+    }
+    if (!now) return@Column
+    Spacer(Modifier.height(10.dp))
+    if (state.explaining) Working("AI 코치가 해설을 다듬는 중")
+    else Text(state.coachNote ?: if (e.fromAi) "AI 해설 · 엔진이 계산한 사실로 확인함" else "기본 해설",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun PanelStatus(state: UiState, vm: GameViewModel) {
+    if (state.engineError != null) {
+        Column {
+            Text("엔진 오류: ${state.engineError}", color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = vm::retry) { Text("다시 시도") }
+        }
+        return
+    }
+    val text = when {
+        state.report != null -> null
+        state.phase == Phase.OVER -> "대국이 끝났습니다. 무르기로 돌아가 다르게 두어 볼 수 있습니다."
+        state.phase == Phase.AI_THINKING -> "상대가 다음 수를 고르고 있습니다."
+        state.phase == Phase.CHECKING -> "방금 둔 수를 최선의 수와 비교하고 있습니다."
+        state.active.mode == LearnMode.GUIDED || state.hintWanted -> "국면을 분석하고 있습니다."
+        else -> "먼저 직접 생각해서 두어 보세요. 막히면 ‘힌트’를 누르세요."
+    }
+    text?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+}
+
+/** 자주 하는 질문. 해설이 길어도 가려지지 않게 입력칸 바로 위에 둔다. */
+@Composable
+private fun QuickQuestions(state: UiState, vm: GameViewModel) {
+    val questions = when {
+        state.phase == Phase.REVIEW -> listOf("왜 나빠?" to "방금 둔 수가 왜 나빠?", "어떻게 둬야 해?" to "그럼 어떻게 둬야 해?", "물리고 다시" to "물리고 더 나은 수로 두자")
+        state.phase == Phase.OVER -> listOf("어디서 갈렸어?" to "어디서 승부가 갈렸어?", "뭘 연습할까?" to "무엇을 더 연습하면 좋을까?")
+        state.report != null -> listOf("왜 그렇게 둬?" to "왜 그렇게 둬야 해?", "다음 수는?" to "그다음 수는 뭐야?", "다른 수는?" to "다르게 두면 어때?", "그 수로 두자" to "그 수로 두자")
+        else -> listOf("어디에 둘까?" to "어디에 두면 좋을까?", "상대 노림수는?" to "상대는 뭘 노리고 있어?")
+    }
+    val ready = !state.answering && (state.phase == Phase.USER_TURN || state.phase == Phase.REVIEW || state.phase == Phase.OVER)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 2.dp), Arrangement.spacedBy(6.dp)) {
+        questions.forEach { (label, q) ->
+            Surface(onClick = { vm.ask(q) }, enabled = ready, shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                Text(label, Modifier.alpha(if (ready) 1f else 0.4f).padding(horizontal = 12.dp, vertical = 7.dp), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
 }
 
 @Composable
-private fun GradeLine(grade: Grade?) {
-    if (grade == null) return
-    Text("방금 둔 수: ${grade.label}", Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-        color = if (grade.needsReview) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+private fun AskBar(state: UiState, vm: GameViewModel, typing: Boolean) {
+    if (!state.settings.hasKey) {
+        TextButton(onClick = { vm.open(Screen.SETTINGS) }, Modifier.fillMaxWidth().padding(horizontal = 10.dp)) { Text("Gemini 키를 넣으면 코치와 대화할 수 있습니다") }
+        return
+    }
+    if (!typing) QuickQuestions(state, vm)
+    var text by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    val ready = text.isNotBlank() && !state.answering
+    fun send() { if (ready) { vm.ask(text); text = ""; focus.clearFocus() } }
+    val colors = MaterialTheme.colorScheme
+    BasicTextField(
+        value = text, onValueChange = { text = it.take(500) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary), maxLines = 3,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
+    ) { field ->
+        Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).border(1.dp, colors.outline, RoundedCornerShape(14.dp)).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                if (text.isEmpty()) Text("코치에게 묻기 · “28 마를 47로 두자”", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                field()
+            }
+            TextButton(onClick = ::send, enabled = ready) { Text("보내기") }
+        }
+    }
 }
 
 @Composable
@@ -391,7 +520,7 @@ fun SettingsScreen(state: UiState, vm: GameViewModel) {
             UpdateGroup(state.update, vm)
             Group("AI 코치 (Google Gemini)") {
                 Text(
-                    if (v.hasKey) "API 키가 이 휴대폰에 암호화되어 저장되어 있습니다." else "API 키를 넣으면 AI가 해설을 풀어서 설명합니다. 키가 없어도 기본 해설은 나옵니다.",
+                    if (v.hasKey) "API 키가 이 휴대폰에 암호화되어 저장되어 있습니다." else "API 키를 넣으면 코치와 대화하며 둘 수 있고, 해설도 더 자연스러워집니다. 키가 없어도 기본 해설은 나옵니다.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
@@ -408,6 +537,7 @@ fun SettingsScreen(state: UiState, vm: GameViewModel) {
                     }
                 }
                 if (state.keyChecking) Text("연결을 확인하는 중입니다.", Modifier.padding(top = 6.dp))
+                Text("대화한 내용과 판의 상황은 답을 받기 위해 Google로 보내집니다.", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 state.keyCheck?.let { Text(it, Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.primary) }
             }
             Group("해설 모델") {
@@ -434,6 +564,7 @@ fun SettingsScreen(state: UiState, vm: GameViewModel) {
             Group("규칙과 좌표") {
                 Text(
                     "빅장이 없는 현대 규칙을 씁니다. 장군이 아닐 때는 한 수 쉴 수 있고, 서로 쉬면 남은 점수(차 13, 포 7, 마 5, 상 3, 사 3, 졸·병 2, 한은 덤 1.5)로 승부를 가립니다. 같은 수를 계속 되풀이하면 반칙패입니다.\n\n" +
+                        "승리 확률은 양쪽이 끝까지 잘 둔다고 보고 엔진이 매긴 점수를 바꾼 추정값입니다.\n\n" +
                         "좌표는 세로줄 번호(1~9) 다음에 가로줄 번호(1~9, 0)를 붙여 읽습니다. 초의 중앙 졸은 57입니다.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

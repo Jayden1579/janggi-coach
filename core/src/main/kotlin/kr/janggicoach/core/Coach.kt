@@ -3,6 +3,7 @@ package kr.janggicoach.core
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.exp
+import kotlin.math.roundToInt
 
 /** 아무 대응도 하지 않으면(한 수 쉬면) 상대가 하려는 일 */
 data class Threat(
@@ -25,9 +26,27 @@ data class Analysis(
 }
 
 enum class Grade(val label: String) {
-    BEST("최선의 수"), GOOD("좋은 수"), INACCURACY("아쉬운 수"), MISTAKE("실수"), BLUNDER("악수");
+    // 지난 내 차례보다 승리 확률이 오른 수
+    DECISIVE("결정적인 수"), CHANCE("기회를 살린 수"), GOOD("좋은 수"),
+    // 승리 확률을 지킨 수
+    BEST("최선의 수"), FINE("무난한 수"),
+    // 승리 확률을 떨어뜨린 수
+    INACCURACY("아쉬운 수"), MISTAKE("실수"), BLUNDER("악수");
 
-    val needsReview: Boolean get() = this == MISTAKE || this == BLUNDER
+    val rises: Boolean get() = this <= GOOD
+    val needsReview: Boolean get() = this >= MISTAKE
+}
+
+/** 우리 쪽에서 본 승리 확률(0~1)의 움직임 */
+data class Shift(
+    /** 두기 직전, 가장 잘 두었을 때 */
+    val before: Double,
+    /** 둔 뒤 */
+    val after: Double,
+    /** 지난번 우리 수를 둔 뒤. 그 사이에 상대가 실수했으면 [before]가 이보다 높다. */
+    val previous: Double? = null,
+) {
+    val floor: Double get() = minOf(before, previous ?: before)
 }
 
 enum class ReportKind(val sections: List<String>) {
@@ -51,7 +70,10 @@ data class CoachReport(
     val fallback: Explanation,
 )
 
-data class Review(val grade: Grade, val report: CoachReport?)
+data class Review(val grade: Grade, val report: CoachReport?, val shift: Shift, val reply: PvLine? = null)
+
+/** 가정한 수순을 엔진으로 확인한 결과. [line]은 지금 판에서부터의 전체 수순이다. */
+data class LookAhead(val facts: JSONObject, val line: List<Move>)
 
 class Coach(private val engine: UciEngine, private val viewer: Side) {
 
@@ -267,17 +289,18 @@ class Coach(private val engine: UciEngine, private val viewer: Side) {
     // ------------------------------------------------------------ 둔 수 복기
 
     /** 사용자가 [played]를 둔 뒤 최선수와 비교한다. 실수·악수일 때만 해설 자료를 만든다. */
-    fun review(a: Analysis, played: Move, timeMs: Int, level: Difficulty): Review {
-        if (played == a.best.pv.first()) return Review(Grade.BEST, null)
+    fun review(a: Analysis, played: Move, timeMs: Int, level: Difficulty, previous: Double? = null): Review {
+        val before = winRate(a.best.score)
+        fun plain(after: Double, best: Boolean, reply: PvLine? = null) =
+            Shift(before, after, previous).let { Review(grade(it, best), null, it, reply) }
         val next = a.game.play(played)
-        next.result?.let { r ->
-            return Review(if (r.winner == viewer) Grade.BEST else Grade.BLUNDER, null)
-        }
-        val reply = engine.search(SearchRequest(next.startFen, next.moves, multiPv = 1, moveTimeMs = timeMs)).lines.firstOrNull()
-            ?.let { complete(next, it, 3) } ?: return Review(Grade.GOOD, null)
+        next.result?.let { r -> return plain(if (r.winner == viewer) 1.0 else 0.0, r.winner == viewer) }
+        if (played == a.best.pv.first()) return plain(before, true)
+        val reply = search(next, timeMs)?.let { complete(next, it, 3) } ?: return plain(before, false)
         val mine = reply.score.negated()
-        val grade = grade(a.best.score, mine)
-        if (!grade.needsReview) return Review(grade, null)
+        val shift = Shift(before, winRate(mine), previous)
+        val grade = grade(shift, false)
+        if (!grade.needsReview) return Review(grade, null, shift, reply)
 
         val b = a.game.board
         val after = next.board
@@ -340,7 +363,146 @@ class Coach(private val engine: UciEngine, private val viewer: Side) {
             ),
             fromAi = false,
         )
-        return Review(grade, CoachReport(ReportKind.REVIEW, b, best, a.best.pv, r, marks.distinct(), played, grade, facts, fallback))
+        return Review(grade, CoachReport(ReportKind.REVIEW, b, best, a.best.pv, r, marks.distinct(), played, grade, facts, fallback), shift, reply)
+    }
+
+    // ------------------------------------------------------------ 대화에 쓰는 자료
+
+    /** 다른 화면 동작이 탐색을 중간에 끊었으면 한 번 더 찾는다. */
+    private fun search(game: Game, timeMs: Int): PvLine? {
+        repeat(2) { i ->
+            val started = System.nanoTime()
+            val line = engine.search(SearchRequest(game.startFen, game.moves, moveTimeMs = timeMs)).lines.firstOrNull()
+            val spent = (System.nanoTime() - started) / 1_000_000
+            if (line != null && (i == 1 || line.score.mate != null || spent > timeMs / 2)) return line
+        }
+        return null
+    }
+
+    private fun ours(game: Game, s: Score): Double = winRate(s).let { if (game.turn == viewer) it else 1 - it }
+
+    private fun who(side: Side) = if (side == viewer) "우리" else "상대"
+
+    private fun step(b: Board, m: Move): JSONObject {
+        val after = b.after(m)
+        val side = b[m.from]!!.side
+        return JSONObject().put("둔_쪽", who(side)).put("수", tactics.describe(b, m)).apply {
+            if (!m.isPass) put("옮긴_뒤", tactics.ref(after, m.to))
+            if (after.inCheck(side.other)) put("장군", true)
+        }
+    }
+
+    private fun steps(b: Board, pv: List<Move>): JSONArray {
+        var cur = b
+        val out = JSONArray()
+        for (m in pv) {
+            val side = cur[m.from]?.side ?: break
+            if (!cur.isLegal(m, side)) break
+            out.put(step(cur, m))
+            cur = cur.after(m)
+        }
+        return out
+    }
+
+    private fun effectTexts(b: Board, m: Move) = JSONArray(tactics.effects(b, m).take(3).map { it.text })
+
+    /** 지금 판을 글로 옮긴 자료 */
+    fun position(game: Game, a: Analysis?, level: Difficulty): JSONObject {
+        val b = game.board
+        fun pieces(side: Side) = JSONArray(b.squaresOf(side).map { tactics.ref(b, it) })
+        val recent = maxOf(0, game.ply - 6)
+        return JSONObject()
+            .put("우리_진영", viewer.label)
+            .put("차례", if (game.result != null) "대국이 끝남" else who(game.turn))
+            .put("우리_기물", pieces(viewer))
+            .put("상대_기물", pieces(viewer.other))
+            .put("최근_수순", JSONArray(game.moves.drop(recent).mapIndexed { i, m -> tactics.describe(game.boardAt(recent + i), m) }))
+            .apply {
+                if (game.inCheck) put("장군", "${who(game.turn)} 궁이 장군을 받고 있음")
+                game.result?.let { put("결과", "${who(it.winner)} 승리: ${it.reason.label}") }
+                if (a != null) {
+                    put("승리_확률", percent(winRate(a.best.score)))
+                    put("후보_수", JSONArray(a.lines.map { l ->
+                        JSONObject().put("수", tactics.noun(b, l.pv.first())).put("두면_승리_확률", percent(winRate(l.score))).put("예상_수순", steps(b, l.pv.take(4)))
+                    }))
+                    put("추천_수_자료", recommend(a, level).facts)
+                }
+            }
+    }
+
+    fun describe(game: Game, m: Move): JSONObject = step(game.board, m).put("효과", effectTexts(game.board, m))
+
+    /** 둘 수 없는 수라면 그 까닭 */
+    fun whyNot(game: Game, m: Move): String? {
+        val b = game.board
+        val p = b[m.from] ?: return "${Sq.label(m.from)}에는 기물이 없음"
+        val name = tactics.ref(b, m.from)
+        if (p.side != game.turn) return "지금은 ${who(game.turn)} 차례라 ${Josa.eul(name)} 움직일 수 없음"
+        if (m in game.legalMoves()) return null
+        val why = when {
+            m.isPass -> if (game.inCheck) "장군을 받고 있어 쉴 수 없음" else "제자리에 두는 것은 수가 아님"
+            b[m.to]?.side == p.side -> "${Sq.label(m.to)}에는 같은 편 기물이 있음"
+            !b.canReach(m.from, m.to) -> "${Josa.eun(name)} 규칙상 ${Josa.ro(Sq.label(m.to))} 갈 수 없음"
+            b.after(m).inCheck(p.side) -> "그렇게 두면 ${who(p.side)} 궁이 장군에 걸림"
+            else -> "같은 수를 되풀이하면 반칙패가 됨"
+        }
+        return "$why. ${destinations(game, m.from)}"
+    }
+
+    fun destinations(game: Game, sq: Int): String {
+        val b = game.board
+        val p = b[sq] ?: return "${Sq.label(sq)}에는 기물이 없음"
+        val to = (if (p.side == game.turn) game.legalMoves().filter { it.from == sq } else b.legalMovesFrom(sq)).filter { !it.isPass }
+        val name = tactics.ref(b, sq)
+        return if (to.isEmpty()) "${Josa.eun(name)} 지금 갈 수 있는 곳이 없음"
+        else "${Josa.i(name)} 갈 수 있는 곳: " + to.joinToString(", ") { m -> "${Josa.eul("${Sq.label(sq)} ${p.name}")} ${Josa.ro(Sq.label(m.to))}" + (b[m.to]?.let { "(${tactics.ref(b, m.to)} 잡기)" } ?: "") }
+    }
+
+    /** [moves]를 차례로 두었다고 가정하고 그 뒤를 본다. 빠진 상대 차례는 엔진의 예상 수로 채운다. */
+    fun lookAhead(game: Game, moves: List<Move>, a: Analysis?, level: Difficulty, timeMs: Int): LookAhead {
+        var g = game
+        val line = ArrayList<Move>()
+        val told = JSONArray()
+        val facts = JSONObject()
+        fun put(m: Move, guessed: Boolean) {
+            told.put(step(g.board, m).put("효과", effectTexts(g.board, m)).apply { if (guessed) put("비고", "빠진 차례를 엔진의 예상 수로 채움") })
+            g = g.play(m)
+            line += m
+        }
+        for (m in moves) {
+            if (g.result == null && g.board[m.from]?.side == g.turn.other) search(g, 300)?.pv?.first()?.takeIf { it in g.legalMoves() }?.let { put(it, true) }
+            val no = if (g.result != null) "그 전에 대국이 끝남" else whyNot(g, m)
+            if (no != null) return LookAhead(facts.put("가정한_수순", told).put("오류", "${line.size + 1}번째 수는 둘 수 없음: $no"), line)
+            put(m, false)
+        }
+        facts.put("가정한_수순", told)
+        val before = a?.let { winRate(it.best.score) }
+        val r = if (a != null && line.size == 1 && a.game === game) review(a, line[0], timeMs, level) else null
+        val end = g.result
+        val next = if (end != null) null else when {
+            line.isEmpty() && a != null -> a.best
+            r != null -> r.reply ?: a!!.best.copy(score = a.best.score.negated(), pv = a.best.pv.drop(1)).takeIf { it.pv.isNotEmpty() }
+            else -> null
+        } ?: search(g, timeMs)
+        val win = when {
+            end != null -> if (end.winner == viewer) 1.0 else 0.0
+            r != null -> r.shift.after
+            next != null -> ours(g, next.score)
+            else -> null
+        }
+        if (win != null) {
+            facts.put("이_수순_뒤_승리_확률", percent(win))
+            if (before != null && line.isNotEmpty()) facts.put("지금_승리_확률", percent(before)).put("승리_확률_변화", change(before, win))
+        }
+        r?.let { facts.put("평가", it.grade.label) }
+        r?.report?.facts?.let { f -> for (k in listOf("문제점", "더_나은_수", "더_나은_수의_효과")) facts.put(k, f.get(k)) }
+        if (end != null) return LookAhead(facts.put("결과", "${who(end.winner)} 승리: ${end.reason.label}"), line)
+        if (next != null) {
+            val pv = complete(g, next, 4).pv.take(4)
+            facts.put("그다음_차례", who(g.turn)).put("그다음_가장_좋은_수순", steps(g.board, pv)).put("그다음_첫_수의_효과", effectTexts(g.board, pv.first()))
+            line += pv
+        }
+        return LookAhead(facts, line)
     }
 
     // ------------------------------------------------------------ 문장 조각
@@ -377,15 +539,33 @@ class Coach(private val engine: UciEngine, private val viewer: Side) {
             else -> 1.0 / (1.0 + exp(-(s.cp ?: 0) / SCALE))
         }
 
-        fun grade(best: Score, mine: Score): Grade {
-            val d = winRate(best) - winRate(mine)
+        fun grade(best: Score, mine: Score): Grade = grade(Shift(winRate(best), winRate(mine)), false)
+
+        /**
+         * 가장 좋은 수보다 많이 나쁘면 떨어진 만큼, 아니면 지난 우리 차례보다 오른 만큼으로 등급을 매긴다.
+         * 엔진의 [Shift.before]는 이미 가장 잘 두었을 때의 값이라, 오르는 일은 대개 상대의 실수를 살렸을 때 생긴다.
+         */
+        fun grade(s: Shift, best: Boolean): Grade {
+            val loss = s.before - s.after
+            val rise = s.after - s.floor
             return when {
-                d < 0.04 -> Grade.GOOD
-                d < 0.10 -> Grade.INACCURACY
-                d < 0.20 -> Grade.MISTAKE
-                else -> Grade.BLUNDER
+                loss >= 0.20 -> Grade.BLUNDER
+                loss >= 0.10 -> Grade.MISTAKE
+                loss >= 0.04 -> Grade.INACCURACY
+                rise >= 0.20 -> Grade.DECISIVE
+                rise >= 0.10 -> Grade.CHANCE
+                rise >= 0.04 -> Grade.GOOD
+                best -> Grade.BEST
+                else -> Grade.FINE
             }
         }
+
+        /** 외통이 확정된 때만 0%와 100%를 쓴다. */
+        fun points(win: Double): Int = when (win) { 0.0 -> 0; 1.0 -> 100; else -> (win * 100).roundToInt().coerceIn(1, 99) }
+        fun percent(win: Double): String = "${points(win)}%"
+
+        /** 화면에 보이는 두 숫자의 차이와 어긋나지 않도록 반올림한 값끼리 뺀다. */
+        fun change(from: Double, to: Double): String = (points(to) - points(from)).let { if (it > 0) "+$it%p" else if (it < 0) "−${-it}%p" else "0%p" }
 
         fun standing(s: Score): String {
             s.mate?.let { return if (it > 0) "우리가 외통으로 이길 수 있는 형세" else "우리가 외통을 당할 위험이 큰 형세" }

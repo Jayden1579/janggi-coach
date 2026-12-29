@@ -56,7 +56,10 @@ class PracticeFlowTest : UiFlowBase() {
         val best = state.report!!.best
         tap(Sq.label(best.from)); tap(Sq.label(best.to))
         until("다음 차례") { state.phase == Phase.USER_TURN && state.game!!.ply == g.ply + 2 }
-        assertEquals(Grade.BEST, state.lastGrade)
+        val moved = state.chat.filterIsInstance<ChatItem.Moved>().last { it.mine }
+        assertTrue("추천한 수는 최선이거나 오른 수다: $moved", moved.grade == Grade.BEST || moved.grade!!.rises)
+        assertTrue(moved.shift!!.contains("%p"))
+        assertNotNull(state.win)
 
         click("메뉴"); rule.onAllNodesWithText("기권").onFirst().performClick()
         rule.waitForIdle(); rule.onAllNodesWithText("기권").onLast().performClick()

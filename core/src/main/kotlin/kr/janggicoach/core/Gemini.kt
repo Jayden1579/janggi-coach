@@ -17,15 +17,60 @@ enum class CoachModel(val id: String, val label: String, val description: String
     LITE("gemini-3.5-flash-lite", "절약", "더 빠르고 저렴함. 문장이 단순함", null),
 }
 
+/** Gemini API에 요청을 보내고 답을 받는다. 오류는 화면에 보여 줄 수 있는 말로 바꾼다. */
+class GeminiClient(private val apiKey: String, private val model: CoachModel, private val baseUrl: String = GeminiCoach.DEFAULT_URL) {
+
+    fun generate(body: JSONObject): JSONObject {
+        model.thinking?.let {
+            val config = body.optJSONObject("generationConfig") ?: JSONObject().also { c -> body.put("generationConfig", c) }
+            config.put("thinkingConfig", JSONObject().put("thinkingLevel", it))
+        }
+        val conn = URL("$baseUrl/v1beta/models/${model.id}:generateContent").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 30_000
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.setRequestProperty("x-goog-api-key", apiKey)
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = conn.responseCode
+            if (code != 200) {
+                val text = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                throw httpError(code, text)
+            }
+            return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        } catch (e: JSONException) {
+            throw CoachApiException("AI 코치의 답을 읽지 못했습니다.", true)
+        } catch (e: UnknownHostException) {
+            throw CoachApiException("인터넷에 연결되어 있지 않습니다.", true)
+        } catch (e: SocketTimeoutException) {
+            throw CoachApiException("AI 코치의 응답이 늦습니다. 잠시 후 다시 시도해 주세요.", true)
+        } catch (e: CoachApiException) {
+            throw e
+        } catch (e: IOException) {
+            throw CoachApiException("AI 코치에 연결하지 못했습니다.", true)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun httpError(code: Int, body: String): CoachApiException = when {
+        code == 401 || code == 403 || body.contains("API_KEY_INVALID") || body.contains("API key not valid") ->
+            CoachApiException("API 키가 올바르지 않습니다. 설정에서 다시 확인해 주세요.")
+        code == 429 -> CoachApiException("사용 한도를 넘었습니다. 잠시 후 다시 시도해 주세요.", true)
+        code == 404 -> CoachApiException("선택한 AI 모델을 쓸 수 없습니다. 설정에서 다른 모델을 골라 주세요.")
+        code >= 500 -> CoachApiException("AI 서버가 잠시 응답하지 않습니다.", true)
+        else -> CoachApiException("AI 코치 요청이 거절되었습니다(오류 $code).")
+    }
+}
+
 /**
  * 전술 분석기가 만든 사실(JSON)을 한국어 해설로 다듬는다.
  * 답이 돌아오면 사실에 없는 좌표나 기물이 섞였는지 검사하고, 섞였으면 한 번 더 시도한 뒤 포기한다.
  */
-class GeminiCoach(
-    private val apiKey: String,
-    private val model: CoachModel = CoachModel.STANDARD,
-    private val baseUrl: String = DEFAULT_URL,
-) {
+class GeminiCoach(private val client: GeminiClient) {
+    constructor(apiKey: String, model: CoachModel = CoachModel.STANDARD, baseUrl: String = DEFAULT_URL) : this(GeminiClient(apiKey, model, baseUrl))
 
     /** 사실만으로 쓴 해설. 검사를 두 번 통과하지 못하면 null이다. */
     fun explain(report: CoachReport, level: Difficulty): Explanation? {
@@ -75,47 +120,12 @@ class GeminiCoach(
             .put("required", JSONArray(fields))
             .put("propertyOrdering", JSONArray(fields))
         val config = JSONObject().put("responseMimeType", "application/json").put("responseSchema", schema)
-        model.thinking?.let { config.put("thinkingConfig", JSONObject().put("thinkingLevel", it)) }
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", user)))))
             .put("generationConfig", config)
 
-        val conn = URL("$baseUrl/v1beta/models/${model.id}:generateContent").openConnection() as HttpURLConnection
-        try {
-            conn.requestMethod = "POST"
-            conn.connectTimeout = 10_000
-            conn.readTimeout = 30_000
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            conn.setRequestProperty("x-goog-api-key", apiKey)
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            val code = conn.responseCode
-            if (code != 200) {
-                val text = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                throw httpError(code, text)
-            }
-            return conn.inputStream.bufferedReader().use { it.readText() }
-        } catch (e: UnknownHostException) {
-            throw CoachApiException("인터넷에 연결되어 있지 않습니다.", true)
-        } catch (e: SocketTimeoutException) {
-            throw CoachApiException("AI 코치의 응답이 늦어 기본 해설을 보여 드립니다.", true)
-        } catch (e: CoachApiException) {
-            throw e
-        } catch (e: IOException) {
-            throw CoachApiException("AI 코치에 연결하지 못했습니다.", true)
-        } finally {
-            conn.disconnect()
-        }
-    }
-
-    private fun httpError(code: Int, body: String): CoachApiException = when {
-        code == 401 || code == 403 || body.contains("API_KEY_INVALID") || body.contains("API key not valid") ->
-            CoachApiException("API 키가 올바르지 않습니다. 설정에서 다시 확인해 주세요.")
-        code == 429 -> CoachApiException("사용 한도를 넘었습니다. 잠시 후 다시 시도해 주세요.", true)
-        code == 404 -> CoachApiException("선택한 AI 모델을 쓸 수 없습니다. 설정에서 다른 모델을 골라 주세요.")
-        code >= 500 -> CoachApiException("AI 서버가 잠시 응답하지 않습니다.", true)
-        else -> CoachApiException("AI 코치 요청이 거절되었습니다(오류 $code).")
+        return client.generate(body).toString()
     }
 
     private fun parse(response: String): Explanation = try {
@@ -145,6 +155,18 @@ object FactGuard {
     private val coordinate = Regex("(?<!\\d)([1-9][0-9])(?!\\d)(?!\\s*(?:점|곳|수|개|번째|%|칸))")
     private val piece = Regex("(?<!\\d)([1-9][0-9])\\s*(?:번\\s*)?(?:자리의\\s*)?($NAMES)")
     private val sided = Regex("(우리|상대)(?:의|가|는)?\\s*([1-9][0-9])\\s*(?:번\\s*)?(?:자리의\\s*)?($NAMES)")
+
+    // "28 마를 47로", "28 차로 상대 58 포를"처럼 수를 말하는 꼴
+    private val step = Regex("([1-9][0-9])\\s*($NAMES)(?:을|를|이|가|은|는)?\\s*([1-9][0-9])\\s*(?:자리)?(?:으로|로)")
+    private val take = Regex("([1-9][0-9])\\s*($NAMES)(?:으로|로|이|가)\\s*(?:우리|상대)?(?:의|가)?\\s*([1-9][0-9])\\s*(?:$NAMES)(?:을|를)")
+    private val percent = Regex("(\\d+)\\s*(?:%|퍼센트)")
+
+    /** 대화의 답에는 말로 적은 수와 확률까지 사실에 있는지 본다. */
+    fun chatViolations(facts: String, answer: String): List<String> {
+        fun moves(t: String) = (step.findAll(t) + take.findAll(t)).map { "${it.groupValues[1]} ${it.groupValues[2]}→${it.groupValues[3]}" }.toSet()
+        fun rates(t: String) = percent.findAll(t).map { it.groupValues[1] + "%" }.toSet()
+        return violations(facts, answer) + (moves(answer) - moves(facts)) + (rates(answer) - rates(facts))
+    }
 
     fun violations(facts: String, answer: String): List<String> {
         val coords = coordinate.findAll(facts).map { it.groupValues[1] }.toSet()

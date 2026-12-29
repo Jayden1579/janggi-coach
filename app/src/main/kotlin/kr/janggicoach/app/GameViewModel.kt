@@ -12,17 +12,23 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kr.janggicoach.core.Analysis
 import kr.janggicoach.core.Board
+import kr.janggicoach.core.ChatAction
+import kr.janggicoach.core.ChatScene
 import kr.janggicoach.core.Coach
+import kr.janggicoach.core.CoachChat
 import kr.janggicoach.core.CoachApiException
 import kr.janggicoach.core.CoachModel
 import kr.janggicoach.core.CoachReport
@@ -30,13 +36,18 @@ import kr.janggicoach.core.EndReason
 import kr.janggicoach.core.Explanation
 import kr.janggicoach.core.Game
 import kr.janggicoach.core.GameResult
+import kr.janggicoach.core.GeminiClient
 import kr.janggicoach.core.GeminiCoach
 import kr.janggicoach.core.Grade
 import kr.janggicoach.core.Move
 import kr.janggicoach.core.Release
 import kr.janggicoach.core.Setup
+import kr.janggicoach.core.Shift
 import kr.janggicoach.core.Side
+import kr.janggicoach.core.Tactics
 import kr.janggicoach.core.UpdateClient
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -46,6 +57,19 @@ enum class Screen { SETUP, GAME, SETTINGS, LICENSE }
 enum class Phase { USER_TURN, CHECKING, REVIEW, AI_THINKING, OVER }
 
 data class Preview(val board: Board, val move: Move?, val step: Int, val total: Int)
+
+/** 대화 칸에 차례로 쌓이는 것들 */
+sealed interface ChatItem {
+    val id: Long
+
+    /** 판에 둔 수. [shift]는 그 수로 움직인 승리 확률 */
+    data class Moved(override val id: Long, val mine: Boolean, val text: String, val grade: Grade? = null, val shift: String? = null) : ChatItem
+    data class Coached(override val id: Long, val report: CoachReport, val explanation: Explanation) : ChatItem
+    data class Asked(override val id: Long, val text: String) : ChatItem
+    /** [text]가 null이면 답을 기다리는 중 */
+    data class Told(override val id: Long, val text: String?, val checking: Boolean = false, val failed: Boolean = false) : ChatItem
+    data class Notice(override val id: Long, val text: String) : ChatItem
+}
 
 data class UiState(
     val screen: Screen = Screen.SETUP,
@@ -61,7 +85,14 @@ data class UiState(
     val phase: Phase = Phase.USER_TURN,
     val selected: Int? = null,
     val targets: List<Int> = emptyList(),
-    val standing: String? = null,
+    /** 엔진이 본 우리 쪽 승리 확률(0~1) */
+    val win: Double? = null,
+    /** 마지막으로 둔 내 수와 상대 수가 승리 확률을 움직인 정도 */
+    val myShift: String? = null,
+    val rivalShift: String? = null,
+    val chat: List<ChatItem> = emptyList(),
+    /** AI가 답하는 중 */
+    val answering: Boolean = false,
     /** 분석이 끝나 힌트를 바로 보여 줄 수 있는가 */
     val analysed: Boolean = false,
     /** 먼저 두기 모드에서 힌트를 눌렀지만 분석이 아직 안 끝났을 때 */
@@ -94,6 +125,14 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private var explainJob: Job? = null
     private var previewJob: Job? = null
     private var analysis: Deferred<Analysis>? = null
+
+    /** 실수를 복기하는 중일 때, 그 수를 두기 전의 분석 */
+    private var reviewed: Analysis? = null
+    /** 내가 둔 뒤의 승리 확률. 몇 번째 수인지로 찾는다. */
+    private val wins = HashMap<Int, Double>()
+    private var talk: CoachChat? = null
+    private var chatJob: Job? = null
+    private var lastId = 0L
 
     private val s get() = _state.value
     private val coach get() = Coach(engines.coach, s.active.side)
@@ -154,7 +193,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val message = try {
                 withContext(Dispatchers.IO) { g.ping() }
-                "연결되었습니다. 이제 AI 해설을 쓸 수 있습니다."
+                "연결되었습니다. 이제 코치와 대화하며 둘 수 있습니다."
             } catch (e: IOException) {
                 e.message
             }
@@ -163,7 +202,8 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 저장된 키가 없거나 열 수 없으면 null이고, 그때는 기본 해설만 쓴다. */
-    private fun gemini(): GeminiCoach? = store.apiKey?.let { GeminiCoach(it, s.settings.model, apiBaseUrl) }
+    private fun client(): GeminiClient? = store.apiKey?.let { GeminiClient(it, s.settings.model, apiBaseUrl) }
+    private fun gemini(): GeminiCoach? = client()?.let(::GeminiCoach)
 
     // ------------------------------------------------------------ 업데이트
 
@@ -219,22 +259,27 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun begin(g: Game, c: GameConfig) {
         stopAll()
+        chatJob?.cancel()
+        wins.clear()
         store.activeConfig = c
         _state.update {
             UiState(screen = Screen.GAME, config = it.config, active = c, settings = it.settings, savedGame = true, update = it.update)
         }
+        talk = CoachChat(coach, c.difficulty)
         advance(g)
     }
 
     /** [g]를 현재 국면으로 삼고 차례에 맞는 다음 단계를 시작한다. */
     private fun advance(g: Game) {
         stopAll()
+        reviewed = null
         store.saveGame(g)
         val over = g.result
         _state.update {
             it.copy(
                 game = g, result = over, resultDismissed = false, selected = null, targets = emptyList(), report = null, explanation = null,
                 explaining = false, coachNote = null, analysed = false, hintWanted = false, engineError = null,
+                win = over?.let { r -> if (r.winner == it.active.side) 1.0 else 0.0 } ?: it.win,
                 phase = when { over != null -> Phase.OVER; g.turn == it.active.side -> Phase.USER_TURN; else -> Phase.AI_THINKING },
             )
         }
@@ -253,7 +298,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         analysis = task
         turnJob = viewModelScope.launch {
             val a = guard { task.await() } ?: return@launch
-            _state.update { it.copy(analysed = true, standing = Coach.standing(a.best.score)) }
+            val now = Coach.winRate(a.best.score)
+            val shift = wins[g.ply - 1]?.let { Coach.change(it, now) }
+            _state.update { it.copy(analysed = true, win = now, rivalShift = shift) }
+            wins[g.ply - 1]?.let { was -> markMove(false) { it.copy(shift = "${Coach.percent(was)} → ${Coach.percent(now)} ($shift)") } }
             if (s.active.mode == LearnMode.GUIDED || s.hintWanted) present(coach.recommend(a, s.active.difficulty))
         }
     }
@@ -263,6 +311,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             val started = System.currentTimeMillis()
             val m = guard { withContext(Dispatchers.IO) { engines.opponent.chooseMove(g, s.active.difficulty) } } ?: return@launch
             delay((MIN_AI_MS - (System.currentTimeMillis() - started)).coerceAtLeast(0))
+            say { ChatItem.Moved(it, false, Tactics(s.active.side).describe(g.board, m)) }
             advance(g.play(m))
         }
     }
@@ -304,19 +353,38 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         val task = analysis
         stopPreview(); explainJob?.cancel(); turnJob?.cancel()
         val next = g.play(m)
+        wins.remove(next.ply)
+        say { ChatItem.Moved(it, true, Tactics(s.active.side).describe(g.board, m)) }
         _state.update {
-            it.copy(game = next, phase = Phase.CHECKING, selected = null, targets = emptyList(), report = null, explanation = null, explaining = false, coachNote = null, lastGrade = null)
+            it.copy(myShift = null, rivalShift = null, game = next, phase = Phase.CHECKING, selected = null, targets = emptyList(), report = null, explanation = null, explaining = false, coachNote = null, lastGrade = null)
         }
-        if (next.result != null || task == null) { advance(next); return }
+        next.result?.let { r ->
+            // 승부를 끝낸 수는 엔진에 묻지 않아도 평가할 수 있다.
+            s.win?.let { was -> judged(next, Shift(was, if (r.winner == s.active.side) 1.0 else 0.0, wins[g.ply - 1])) }
+            advance(next)
+            return
+        }
+        if (task == null) { advance(next); return }
         turnJob = viewModelScope.launch {
             val a = guard { task.await() }
-            val review = a?.let { guard { withContext(Dispatchers.IO) { coach.review(it, m, REVIEW_MS, s.active.difficulty) } } }
+            val review = a?.let { guard { withContext(Dispatchers.IO) { coach.review(it, m, REVIEW_MS, s.active.difficulty, wins[g.ply - 1]) } } }
             val report = review?.report
-            _state.update { it.copy(lastGrade = review?.grade) }
+            if (review != null) judged(next, review.shift, review.grade)
             if (report != null) {
+                reviewed = a
                 _state.update { it.copy(phase = Phase.REVIEW) }
                 present(report)
             } else advance(next)
+        }
+    }
+
+    /** 방금 둔 내 수의 등급과 승리 확률 변화를 화면에 적는다. */
+    private fun judged(next: Game, w: Shift, grade: Grade = Coach.grade(w, best = w.after == 1.0)) {
+        wins[next.ply] = w.after
+        _state.update { it.copy(win = w.after, myShift = Coach.change(w.before, w.after), lastGrade = grade) }
+        val from = if (grade.rises) w.floor else w.before
+        markMove(true) {
+            it.copy(grade = grade, shift = (if (grade.rises) "지난 차례보다 " else "") + "${Coach.percent(from)} → ${Coach.percent(w.after)} (${Coach.change(from, w.after)})")
         }
     }
 
@@ -333,10 +401,15 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     fun undo() {
         val g = s.game ?: return
         if (!canUndo) return
+        say { ChatItem.Notice(it, "한 수 물렀습니다") }
+        _state.update { it.copy(lastGrade = null, win = null, myShift = null, rivalShift = null) }
+        advance(beforeMyMove(g))
+    }
+
+    private fun beforeMyMove(g: Game): Game {
         var back = g.undo(1)
         while (back.ply > 0 && back.turn != s.active.side) back = back.undo(1)
-        _state.update { it.copy(lastGrade = null, standing = null) }
-        advance(back)
+        return back
     }
 
     fun resign() {
@@ -362,6 +435,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private fun present(r: CoachReport) {
         explainJob?.cancel()
         val g = gemini()
+        say { ChatItem.Coached(it, r, r.fallback) }
         _state.update {
             it.copy(report = r, explanation = r.fallback, explaining = g != null, hintWanted = false,
                 coachNote = if (g == null) "설정에서 Gemini API 키를 넣으면 AI 코치가 더 자연스럽게 풀어 설명합니다." else null)
@@ -376,22 +450,28 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 note = e.message; null
             }
             _state.update { if (it.report === r) it.copy(explanation = e ?: r.fallback, explaining = false, coachNote = note) else it }
+            if (e != null) _state.update { st -> st.copy(chat = st.chat.map { if (it is ChatItem.Coached && it.report === r) it.copy(explanation = e) else it }) }
         }
     }
 
     fun togglePreview() {
         if (s.preview != null) { stopPreview(); return }
-        val r = s.report ?: return
+        s.report?.let { show(it.board, it.pv.take(4)) }
+    }
+
+    /** 수순을 판에서 차례로 움직여 보여 준다. */
+    private fun show(start: Board, line: List<Move>) {
+        stopPreview()
         previewJob = viewModelScope.launch {
             val steps = ArrayList<Pair<Board, Move>>()
-            var b = r.board
-            for (m in r.pv.take(4)) {
+            var b = start
+            for (m in line) {
                 val side = b[m.from]?.side ?: break
                 if (!b.isLegal(m, side)) break
                 b = b.after(m)
                 steps += b to m
             }
-            _state.update { it.copy(preview = Preview(r.board, null, 0, steps.size), selected = null, targets = emptyList()) }
+            _state.update { it.copy(preview = Preview(start, null, 0, steps.size), selected = null, targets = emptyList()) }
             delay(700)
             steps.forEachIndexed { i, (board, move) ->
                 _state.update { it.copy(preview = Preview(board, move, i + 1, steps.size)) }
@@ -401,9 +481,85 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun stopPreview() {
+    fun stopPreview() {
         previewJob?.cancel()
         _state.update { it.copy(preview = null) }
+    }
+
+    // ------------------------------------------------------------ 대화
+
+    private fun say(item: (Long) -> ChatItem) = _state.update { it.copy(chat = (it.chat + item(++lastId)).takeLast(200)) }
+
+    /** 방금 둔 수의 줄에 평가를 채워 넣는다. */
+    private fun markMove(mine: Boolean, change: (ChatItem.Moved) -> ChatItem.Moved) = _state.update { st ->
+        val i = st.chat.indexOfLast { it is ChatItem.Moved }
+        val last = st.chat.getOrNull(i) as? ChatItem.Moved
+        if (last == null || last.mine != mine) st else st.copy(chat = st.chat.toMutableList().also { it[i] = change(last) })
+    }
+
+    /** AI에게 묻는다. 둘 차례가 아니면 차례가 올 때까지 기다렸다가 그때의 판으로 답한다. */
+    fun ask(question: String) {
+        val q = question.trim().take(500)
+        val talk = talk ?: return
+        if (q.isEmpty() || s.answering) return
+        val client = client() ?: return
+        say { ChatItem.Asked(it, q) }
+        say { ChatItem.Told(it, null) }
+        val id = lastId
+        fun told(change: (ChatItem.Told) -> ChatItem.Told) = _state.update { st -> st.copy(chat = st.chat.map { if (it.id == id) change(it as ChatItem.Told) else it }) }
+        _state.update { it.copy(answering = true) }
+        chatJob = viewModelScope.launch {
+            try {
+                val scene = scene()
+                val asked = s.game to s.phase
+                val r = withContext(Dispatchers.IO) { talk.ask(client, q, scene) { told { it.copy(checking = true) } } }
+                told { it.copy(text = r.text) }
+                if (r.actions.isEmpty() && r.show.isEmpty()) return@launch
+                if (s.game !== asked.first || s.phase != asked.second) { say { ChatItem.Notice(it, "그사이 판이 바뀌어 기물은 움직이지 않았습니다") }; return@launch }
+                r.actions.forEach { a ->
+                    when (a) {
+                        is ChatAction.Play -> play(a.move)
+                        ChatAction.Undo -> undo()
+                        ChatAction.Keep -> keepMove()
+                    }
+                }
+                if (r.show.isNotEmpty() && r.actions.isEmpty()) show(scene.game.board, r.show)
+            } catch (e: IOException) {
+                told { it.copy(text = e.message ?: "답을 받지 못했습니다.", failed = true) }
+            } finally {
+                if (isActive) _state.update { it.copy(answering = false) }
+            }
+        }
+    }
+
+    /** 지금 판과, 화면만 아는 사정을 모은다. */
+    private suspend fun scene(): ChatScene {
+        while (true) {
+            state.first { it.engineError != null || it.phase == Phase.USER_TURN || it.phase == Phase.REVIEW || it.phase == Phase.OVER }
+            s.engineError?.let { throw IOException("엔진에 문제가 있어 답할 수 없습니다. 위의 오류를 먼저 해결해 주세요.") }
+            val g = s.game!!
+            val phase = s.phase
+            val base = reviewed.takeIf { phase == Phase.REVIEW }
+            val a = when (phase) {
+                Phase.REVIEW -> base
+                Phase.USER_TURN -> try { analysis?.await() } catch (e: CancellationException) { currentCoroutineContext().ensureActive(); null }
+                else -> null
+            }
+            if (s.game !== g || s.phase != phase || phase != Phase.OVER && a == null) { delay(50); continue }
+            val mine = s.chat.filterIsInstance<ChatItem.Moved>().filter { it.mine && it.grade != null }
+            fun line(m: ChatItem.Moved) = "${m.text}: ${m.grade!!.label}, 승리 확률 ${m.shift}"
+            val extra = JSONObject()
+                .put("상태", when (phase) {
+                    Phase.REVIEW -> "사용자가 방금 실수를 두어 지적받았고, 다시 둘지(take_back) 그대로 둘지(keep_move) 고르는 중. [지금 판]은 그 수를 두기 전의 판"
+                    Phase.OVER -> "대국이 끝남"
+                    else -> "사용자가 둘 차례"
+                })
+                .put("우리가_둔_수의_평가", JSONArray(mine.takeLast(12).map(::line)))
+            if (phase == Phase.REVIEW) s.report?.let { extra.put("방금_둔_수_복기", it.facts) }
+            s.rivalShift?.let { extra.put("상대의_직전_수로_움직인_승리_확률", it) }
+            s.result?.let { extra.put("대국_결과", (if (it.winner == s.active.side) "우리 승리: " else "상대 승리: ") + it.reason.label) }
+            return ChatScene(base?.game ?: g, a, extra, undone = if (canUndo) beforeMyMove(g) else null, reviewing = base != null)
+        }
     }
 
     override fun onCleared() { engines.stopSearches() }

@@ -38,6 +38,7 @@ class CheckCallTest : FixedBoardBase() {
         rule.mainClock.autoAdvance = false
         tap("97"); tap("91")
         assertEquals(EndReason.CHECKMATE, state.result?.reason)
+        assertEquals("상대가 막을 수 없는 수", 1.0, state.win!!, 0.0)
         advance(150)
         assertNull("말이 놓이기 전에는 뜨지 않는다", called())
         advance(400)
