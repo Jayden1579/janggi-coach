@@ -61,7 +61,7 @@ class SoundButtonTest : FixedBoardBase() {
         rule.waitForIdle()
         rule.runOnUiThread { vm().setSound(MoveSound.TTAK) }
         val before = plays()
-        rule.onNodeWithContentDescription("소리 끄기").performClick(); rule.waitForIdle()
+        menu("소리 끄기")
         assertFalse(state.settings.soundOn)
         assertEquals("끌 때는 소리가 나지 않는다", before, plays())
         shot("16_sound_off")
@@ -69,10 +69,10 @@ class SoundButtonTest : FixedBoardBase() {
         tap("97"); tap("96")
         until("상대가 둔 뒤") { state.game!!.ply >= ply + 2 && state.phase == Phase.USER_TURN || state.phase == Phase.OVER || state.phase == Phase.REVIEW }
         assertEquals("꺼 두면 말이 움직여도 조용하다", before, plays())
-        click("메뉴"); rule.onAllNodesWithText("설정").onFirst().performClick(); rule.waitForIdle()
+        menu("설정")
         rule.onNodeWithText("딱").assertDoesNotExist()
         shot("17_sound_off_settings")
-        click("소리 내기")
+        click("말 놓는 소리")
         assertTrue(state.settings.soundOn)
         assertEquals("켜면 한 번 들려준다", before + 1, plays())
         assertEquals(MoveSound.TTAK, state.settings.sound)

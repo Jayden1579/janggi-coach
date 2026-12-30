@@ -41,20 +41,6 @@ data class Piece(val side: Side, val type: PieceType) {
             PieceType.SOLDIER -> if (side == Side.CHO) "졸" else "병"
         }
 
-    /** 기물 겉면의 한글 글자 */
-    val hangul: String get() = if (type == PieceType.KING) side.label else name
-
-    val hanja: String
-        get() = when (type) {
-            PieceType.KING -> if (side == Side.CHO) "楚" else "漢"
-            PieceType.CHARIOT -> "車"
-            PieceType.CANNON -> "包"
-            PieceType.HORSE -> "馬"
-            PieceType.ELEPHANT -> "象"
-            PieceType.GUARD -> "士"
-            PieceType.SOLDIER -> if (side == Side.CHO) "卒" else "兵"
-        }
-
     val fen: Char get() = if (side == Side.CHO) type.fen.uppercaseChar() else type.fen
 }
 

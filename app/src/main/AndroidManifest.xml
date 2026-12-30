@@ -4,12 +4,11 @@
     <!-- 설정에서 새 버전을 내려받아 설치 화면을 여는 데 필요하다. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- 말로 두기. 마이크 단추를 눌렀을 때만 듣는다. -->
+    <!-- 말로 두기(설정에서 켠다). 마이크 단추를 눌렀을 때만 듣는다. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
-        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     </queries>
 
     <application

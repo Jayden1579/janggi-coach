@@ -7,8 +7,6 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import java.util.Locale
 
 /** 말을 받아 적는 귀. 모든 함수와 알림은 화면 스레드에서 오간다. */
 interface Ear {
@@ -28,13 +26,6 @@ interface Ear {
     fun finish()
     /** 들은 말을 버리고 멈춘다. */
     fun cancel()
-}
-
-/** 글을 읽어 주는 입 */
-interface Mouth {
-    /** [after]면 하던 말을 마친 뒤에 이어서 읽는다. */
-    fun speak(text: String, after: Boolean = false)
-    fun stop()
 }
 
 /** 휴대폰에 든 음성 인식기를 쓴다. 대개 Google 음성 인식이다. */
@@ -112,33 +103,3 @@ class PhoneEar(private val context: Context) : Ear {
         val WORDS = listOf("왼쪽 마를 올려줘", "오른쪽 마", "졸을 옆으로", "졸", "병", "차", "포", "마", "상", "사", "궁", "장군", "멍군", "무르기", "무를래", "한 수 쉬기", "그 수로 두자", "다음 수는 뭐야")
     }
 }
-
-/** 휴대폰에 든 한국어 목소리로 읽는다. 목소리가 없으면 조용히 넘어간다. */
-class PhoneMouth(private val context: Context) : Mouth {
-    private var tts: TextToSpeech? = null
-    private var ready = false
-    private val waiting = ArrayList<String>()
-
-    override fun speak(text: String, after: Boolean) {
-        if (!after) stop()
-        if (tts == null) tts = TextToSpeech(context) { status ->
-            if (status != TextToSpeech.SUCCESS || (tts?.setLanguage(Locale.KOREAN) ?: -1) < TextToSpeech.LANG_AVAILABLE) return@TextToSpeech
-            ready = true
-            waiting.forEach(::say)
-            waiting.clear()
-        }
-        if (ready) say(text) else waiting += text
-    }
-
-    private fun say(text: String) { tts?.speak(forEar(text), TextToSpeech.QUEUE_ADD, null, "코치") }
-
-    override fun stop() {
-        waiting.clear()
-        if (ready) tts?.stop()
-    }
-}
-
-/** 화면의 글을 소리로 들었을 때 자연스럽게 바꾼다. */
-internal fun forEar(text: String): String = text
-    .replace("−", "마이너스 ").replace("%p", "퍼센트포인트").replace("%", "퍼센트").replace("→", "에서 ").replace("·", ", ")
-    .replace(Regex("[‘’“”\"()]"), " ").replace(Regex(" {2,}"), " ").trim()

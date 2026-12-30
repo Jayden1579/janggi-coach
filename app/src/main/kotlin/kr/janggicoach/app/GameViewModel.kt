@@ -41,10 +41,12 @@ import kr.janggicoach.core.GeminiCoach
 import kr.janggicoach.core.Grade
 import kr.janggicoach.core.Move
 import kr.janggicoach.core.Release
+import kr.janggicoach.core.ReportKind
 import kr.janggicoach.core.Setup
 import kr.janggicoach.core.Shift
 import kr.janggicoach.core.Side
 import kr.janggicoach.core.Tactics
+import kr.janggicoach.core.Threat
 import kr.janggicoach.core.UpdateClient
 import org.json.JSONArray
 import org.json.JSONObject
@@ -52,9 +54,12 @@ import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
 
-enum class Screen { SETUP, GAME, SETTINGS, LICENSE }
+enum class Screen { SETUP, GAME, SETTINGS, INFO, LICENSE }
 
 enum class Phase { USER_TURN, CHECKING, REVIEW, AI_THINKING, OVER }
+
+/** 판에 그릴 화살표. 권하는 수, 상대의 노림수, 또는 실수를 되짚을 때의 둘 다 */
+enum class Look { MOVE, THREAT, REVIEW }
 
 data class Preview(val board: Board, val move: Move?, val step: Int, val total: Int)
 
@@ -97,14 +102,22 @@ data class UiState(
     val hearing: String? = null,
     /** 음성 인식에 대한 안내 */
     val earNote: String? = null,
-    /** 분석이 끝나 힌트를 바로 보여 줄 수 있는가 */
+    /** 분석이 끝나 물으면 바로 보여 줄 수 있는가 */
     val analysed: Boolean = false,
-    /** 먼저 두기 모드에서 힌트를 눌렀지만 분석이 아직 안 끝났을 때 */
-    val hintWanted: Boolean = false,
+    /** 분석이 끝나기 전에 물어본 것 */
+    val wanted: Look? = null,
+    val look: Look? = null,
+    val threat: Threat? = null,
+    /** 큰 위협이 없을 때 상대가 두고 싶어 하는 수 */
+    val plan: Move? = null,
+    /** 잠깐 떠 있는 말. [chat]의 번호 */
+    val toast: Long? = null,
+    /** 대화 칸을 펼쳤는가 */
+    val chatOpen: Boolean = false,
     val report: CoachReport? = null,
     val explanation: Explanation? = null,
     val explaining: Boolean = false,
-    /** 해설 아래에 작게 띄우는 안내(키 없음, 네트워크 오류 등) */
+    /** AI 해설을 받지 못한 까닭 */
     val coachNote: String? = null,
     val lastGrade: Grade? = null,
     val preview: Preview? = null,
@@ -118,7 +131,6 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private val engines = getApplication<JanggiApp>().engines
     private val sounds = getApplication<JanggiApp>().sounds
     private val ear = getApplication<JanggiApp>().ear
-    private val mouth = getApplication<JanggiApp>().mouth
     private val store = Store(app, getApplication<JanggiApp>().secretBox)
     private val _state = MutableStateFlow(UiState(config = store.config, settings = store.settings, savedGame = store.loadGame()?.let { it.ply > 0 && it.result == null } == true))
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -130,7 +142,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private var turnJob: Job? = null
     private var explainJob: Job? = null
     private var previewJob: Job? = null
+    private var toastJob: Job? = null
     private var analysis: Deferred<Analysis>? = null
+    /** 끝난 [analysis] */
+    private var ready: Analysis? = null
 
     /** 실수를 복기하는 중일 때, 그 수를 두기 전의 분석 */
     private var reviewed: Analysis? = null
@@ -152,8 +167,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     fun back(): Boolean {
         quiet()
+        if (s.screen == Screen.GAME && s.chatOpen) { setChat(false); return true }
         val to = when (s.screen) {
-            Screen.LICENSE -> Screen.SETTINGS
+            Screen.LICENSE -> Screen.INFO
+            Screen.INFO -> Screen.SETTINGS
             Screen.SETTINGS -> if (s.game != null) Screen.GAME else Screen.SETUP
             Screen.GAME -> Screen.SETUP
             Screen.SETUP -> return false
@@ -175,9 +192,18 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         setSettings(s.settings.copy(voice = on))
     }
 
-    fun toggleSpeak() {
-        setSettings(s.settings.copy(speak = !s.settings.speak))
-        if (!s.settings.speak) mouth.stop()
+    /** 말로 두기 기능을 꺼내 놓거나 숨긴다. */
+    fun toggleVoice() {
+        quiet()
+        setSettings(s.settings.copy(voiceOn = !s.settings.voiceOn, voice = false))
+    }
+
+    fun toggleWin() = setSettings(s.settings.copy(showWin = !s.settings.showWin))
+
+    fun setChat(on: Boolean) {
+        if (!on) quiet()
+        _state.update { it.copy(chatOpen = on) }
+        if (on) hideToast()
     }
 
     /** 고른 소리를 바로 들려준다. */
@@ -298,12 +324,13 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private fun advance(g: Game) {
         stopAll()
         reviewed = null
+        ready = null
         store.saveGame(g)
         val over = g.result
         _state.update {
             it.copy(
                 game = g, result = over, resultDismissed = false, selected = null, targets = emptyList(), report = null, explanation = null,
-                explaining = false, coachNote = null, analysed = false, hintWanted = false, engineError = null,
+                explaining = false, coachNote = null, analysed = false, wanted = null, look = null, threat = null, plan = null, engineError = null,
                 win = over?.let { r -> if (r.winner == it.active.side) 1.0 else 0.0 } ?: it.win,
                 phase = when { over != null -> Phase.OVER; g.turn == it.active.side -> Phase.USER_TURN; else -> Phase.AI_THINKING },
             )
@@ -325,9 +352,12 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             val a = guard { task.await() } ?: return@launch
             val now = Coach.winRate(a.best.score)
             val shift = wins[g.ply - 1]?.let { Coach.change(it, now) }
-            _state.update { it.copy(analysed = true, win = now, rivalShift = shift) }
+            ready = a
+            _state.update { it.copy(analysed = true, threat = a.threat, plan = a.plan, win = now, rivalShift = shift) }
             wins[g.ply - 1]?.let { was -> markMove(false) { it.copy(shift = "${Coach.percent(was)} → ${Coach.percent(now)} ($shift)") } }
-            if (s.active.mode == LearnMode.GUIDED || s.hintWanted) present(coach.recommend(a, s.active.difficulty))
+            val wanted = s.wanted
+            if (s.active.mode == LearnMode.GUIDED || wanted == Look.MOVE) reveal(Look.MOVE, a)
+            if (wanted == Look.THREAT) reveal(Look.THREAT, a)
         }
     }
 
@@ -337,7 +367,6 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             val m = guard { withContext(Dispatchers.IO) { engines.opponent.chooseMove(g, s.active.difficulty) } } ?: return@launch
             delay((MIN_AI_MS - (System.currentTimeMillis() - started)).coerceAtLeast(0))
             say { ChatItem.Moved(it, false, Tactics(s.active.side).describe(g.board, m)) }
-            aloud(Tactics(s.active.side).tell(g.board, m) + if (g.play(m).inCheck) ". 장군입니다." else ".")
             advance(g.play(m))
         }
     }
@@ -377,12 +406,13 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private fun play(m: Move) {
         val g = s.game ?: return
         val task = analysis
-        stopPreview(); explainJob?.cancel(); turnJob?.cancel()
+        stopPreview(); hideToast(); explainJob?.cancel(); turnJob?.cancel()
+        ready = null
         val next = g.play(m)
         wins.remove(next.ply)
         say { ChatItem.Moved(it, true, Tactics(s.active.side).describe(g.board, m)) }
         _state.update {
-            it.copy(myShift = null, rivalShift = null, game = next, phase = Phase.CHECKING, selected = null, targets = emptyList(), report = null, explanation = null, explaining = false, coachNote = null, lastGrade = null)
+            it.copy(myShift = null, rivalShift = null, game = next, phase = Phase.CHECKING, selected = null, targets = emptyList(), report = null, explanation = null, explaining = false, coachNote = null, lastGrade = null, look = null, wanted = null, threat = null, plan = null)
         }
         next.result?.let { r ->
             // 승부를 끝낸 수는 엔진에 묻지 않아도 평가할 수 있다.
@@ -427,7 +457,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     fun undo() {
         val g = s.game ?: return
         if (!canUndo) return
-        say { ChatItem.Notice(it, "한 수 물렀습니다") }
+        hideToast()
         _state.update { it.copy(lastGrade = null, win = null, myShift = null, rivalShift = null) }
         advance(beforeMyMove(g))
     }
@@ -450,29 +480,40 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------ 코칭
 
-    fun hint() {
-        if (s.phase != Phase.USER_TURN || s.report != null) return
-        val task = analysis
-        if (!s.analysed || task == null) { _state.update { it.copy(hintWanted = true) }; return }
-        viewModelScope.launch { guard { task.await() }?.let { present(coach.recommend(it, s.active.difficulty)) } }
+    /** 어디에 둘지, 또는 상대가 무엇을 노리는지 판에 화살표로 보여 준다. */
+    fun advise(look: Look) {
+        if (s.phase != Phase.USER_TURN) return
+        stopPreview()
+        _state.update { it.copy(selected = null, targets = emptyList()) }
+        ready?.let { reveal(look, it) } ?: _state.update { it.copy(wanted = look) }
+    }
+
+    private fun reveal(look: Look, a: Analysis) {
+        val shown = s.report
+        if (look == Look.THREAT) {
+            tell { ChatItem.Told(it, coach.rival(a)) }
+            _state.update { it.copy(look = look, wanted = null) }
+        } else if (shown == null) present(coach.recommend(a, s.active.difficulty))
+        else {
+            _state.update { it.copy(look = look) }
+            s.chat.lastOrNull { it is ChatItem.Coached && it.report === shown }?.let { pop(it.id) }
+        }
     }
 
     /** 계산으로 만든 기본 해설을 바로 보여 주고, 키가 있으면 AI가 다듬은 해설로 바꾼다. */
     private fun present(r: CoachReport) {
         explainJob?.cancel()
         val g = gemini()
-        say { ChatItem.Coached(it, r, r.fallback) }
-        aloud(r.fallback.headline)
+        tell { ChatItem.Coached(it, r, r.fallback) }
         _state.update {
-            it.copy(report = r, explanation = r.fallback, explaining = g != null, hintWanted = false,
-                coachNote = if (g == null) "설정에서 Gemini API 키를 넣으면 AI 코치가 더 자연스럽게 풀어 설명합니다." else null)
+            it.copy(report = r, explanation = r.fallback, explaining = g != null, wanted = null,
+                look = if (r.kind == ReportKind.REVIEW) Look.REVIEW else Look.MOVE, coachNote = null)
         }
         if (g == null) return
         explainJob = viewModelScope.launch {
             var note: String? = null
             val e = try {
                 withContext(Dispatchers.IO) { g.explain(r, s.active.difficulty) }
-                    .also { if (it == null) note = "AI 해설이 실제 판과 맞지 않아 계산으로 확인된 기본 해설을 보여 드립니다." }
             } catch (e: CoachApiException) {
                 note = e.message; null
             }
@@ -517,6 +558,30 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun say(item: (Long) -> ChatItem) = _state.update { it.copy(chat = (it.chat + item(++lastId)).takeLast(200)) }
 
+    /** 대화에 적고, 대화 칸이 닫혀 있으면 잠깐 띄운다. */
+    private fun tell(item: (Long) -> ChatItem) { say(item); pop(lastId) }
+
+    private fun pop(id: Long) {
+        if (s.chatOpen || s.settings.voice) return
+        _state.update { it.copy(toast = id) }
+        toastJob?.cancel()
+        toastJob = viewModelScope.launch {
+            val length = when (val item = s.chat.firstOrNull { it.id == id }) {
+                is ChatItem.Coached -> item.explanation.headline.length
+                is ChatItem.Told -> item.text?.length ?: 0
+                is ChatItem.Notice -> item.text.length
+                else -> 0
+            }
+            delay((3500L + 90L * length).coerceAtMost(20_000))
+            _state.update { it.copy(toast = null) }
+        }
+    }
+
+    /** 펼쳐서 읽는 동안에는 사라지지 않게 한다. */
+    fun holdToast() { toastJob?.cancel() }
+
+    fun hideToast() { toastJob?.cancel(); _state.update { it.copy(toast = null) } }
+
     /** 방금 둔 수의 줄에 평가를 채워 넣는다. */
     private fun markMove(mine: Boolean, change: (ChatItem.Moved) -> ChatItem.Moved) = _state.update { st ->
         val i = st.chat.indexOfLast { it is ChatItem.Moved }
@@ -541,9 +606,9 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 val asked = s.game to s.phase
                 val r = withContext(Dispatchers.IO) { talk.ask(client, q, scene, heard) { told { it.copy(checking = true) } } }
                 told { it.copy(text = r.text) }
-                aloud(r.text, after = false)
+                if (r.actions.none { it is ChatAction.Play }) pop(id)
                 if (r.actions.isEmpty() && r.show.isEmpty()) return@launch
-                if (s.game !== asked.first || s.phase != asked.second) { say { ChatItem.Notice(it, "그사이 판이 바뀌어 기물은 움직이지 않았습니다") }; return@launch }
+                if (s.game !== asked.first || s.phase != asked.second) { tell { ChatItem.Notice(it, "그사이 판이 바뀌어 기물은 움직이지 않았습니다") }; return@launch }
                 r.actions.forEach { a ->
                     when (a) {
                         is ChatAction.Play -> if (s.phase == Phase.USER_TURN) play(a.move)
@@ -554,20 +619,19 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 if (r.show.isNotEmpty() && r.actions.isEmpty()) show(scene.game.board, r.show)
             } catch (e: IOException) {
                 told { it.copy(text = e.message ?: "답을 받지 못했습니다.", failed = true) }
-                aloud(e.message ?: "답을 받지 못했습니다.")
+                pop(id)
             } finally {
                 if (isActive) _state.update { it.copy(answering = false) }
             }
         }
     }
 
-    // ------------------------------------------------------------ 말하고 듣기
+    // ------------------------------------------------------------ 말로 두기
 
     /** 마이크 단추. 듣는 중이면 거기까지 듣고 보낸다. */
     fun listen() {
         if (s.hearing != null) { ear.finish(); return }
         if (s.answering) return
-        mouth.stop()
         if (!ear.available) { hush("이 휴대폰에는 음성 인식이 없습니다. Google 앱을 설치하거나 켜 주세요."); return }
         _state.update { it.copy(hearing = "", earNote = null) }
         ear.start(object : Ear.Listener {
@@ -582,19 +646,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun hush(note: String?) { level.value = 0f; _state.update { it.copy(hearing = null, earNote = note) } }
 
-    /** 듣기와 읽기를 모두 멈춘다. */
+    /** 듣기를 멈춘다. */
     fun quiet() {
-        mouth.stop()
         if (s.hearing != null) { ear.cancel(); hush(null) }
     }
-
-    /** 음성 전용 화면에서만 소리로 읽는다. */
-    private fun aloud(text: String, after: Boolean = true) {
-        if (s.settings.voice && s.settings.speak && s.screen == Screen.GAME && s.hearing == null) mouth.speak(text, after)
-    }
-
-    /** 마지막 말을 다시 들려준다. */
-    fun again(text: String) = mouth.speak(text)
 
     /** 지금 판과, 화면만 아는 사정을 모은다. */
     private suspend fun scene(): ChatScene {
@@ -620,7 +675,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 })
                 .put("우리가_둔_수의_평가", JSONArray(mine.takeLast(12).map(::line)))
             if (phase == Phase.REVIEW) s.report?.let { extra.put("방금_둔_수_복기", it.facts) }
-            if (s.settings.voice) extra.put("답하는_방법", "소리로 들려줄 답이다. 꼭 필요한 말만 한두 문장으로 짧게 한다")
+            if (s.settings.voice) extra.put("답하는_방법", "큰 글씨로 보여 줄 답이다. 꼭 필요한 말만 한두 문장으로 짧게 한다")
             s.rivalShift?.let { extra.put("상대의_직전_수로_움직인_승리_확률", it) }
             s.result?.let { extra.put("대국_결과", (if (it.winner == s.active.side) "우리 승리: " else "상대 승리: ") + it.reason.label) }
             return ChatScene(base?.game ?: g, a, extra, undone = if (canUndo) beforeMyMove(g) else null, reviewing = base != null, over = phase == Phase.OVER)

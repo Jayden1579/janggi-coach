@@ -69,8 +69,10 @@ class ChatFlowTest : ScriptedBase() {
     private fun lastTold() = state.chat.filterIsInstance<ChatItem.Told>().last()
 
     @Test fun `말로 두고 무르고 판에서 보여 준다`() = scripted {
-            click("먼저 둠"); click("대국 시작")
+            click("대국 시작")
             until("분석") { state.analysed || state.report != null }
+            tray("대화"); assertTrue(state.chatOpen)
+            rule.onNodeWithContentDescription("말하기").assertDoesNotExist()
 
             // 부탁하면 둔다
             type("17 졸을 옆으로 두자")
@@ -81,6 +83,7 @@ class ChatFlowTest : ScriptedBase() {
             assertTrue(mine.shift!!.contains("%p"))
             assertTrue("상대 수에도 변화가 붙는다", state.chat.filterIsInstance<ChatItem.Moved>().last().let { !it.mine && it.shift!!.contains("%p") })
             rule.onNodeWithContentDescription("승리 확률", substring = true).assertExists()
+            rule.onNodeWithText(mine.text).assertDoesNotExist()
             shot("18_chat_play")
 
             // 판에서 보여 주기만 하면 판은 그대로다
@@ -130,6 +133,7 @@ class LiveChatTest : UiFlowBase() {
         rule.runOnUiThread { vm().saveKey("시험") }
         click("대국 시작")
         until("추천") { state.report != null && !state.explaining }
+        tray("대화")
         shot("19_live_start")
         val best = state.report!!.best
         ask("왜 그렇게 둬야 해?")
@@ -163,6 +167,7 @@ class LiveReviewTest : FixedBoardBase() {
         println("평가 ${state.lastGrade} ${state.myShift}")
         shot("24_small_review")
         val bad = Move.fromLabels("9555")
+        click("대화")
         rule.onNodeWithText("왜 나빠?").performClick()
         until("까닭", 90_000) { !state.answering }
         println("◀ ${state.chat.filterIsInstance<ChatItem.Told>().last().text}")

@@ -1,6 +1,6 @@
 # 장기 코치
 
-장기를 한 수씩 배우는 안드로이드 앱. 수는 엔진이 계산하고, 이유는 분석 코드가 판에서 뽑아내고, LLM은 그 사실을 풀어 설명하기만 한다. Gemini 키를 넣으면 코치와 말로 묻고 답하며 둘 수 있다("왜 그렇게 둬?", "그다음 수는?", "왼쪽 마를 올려줘", "무를래"). 타자 대신 마이크로 말해도 되고, 판과 마이크만 있는 음성 전용 화면도 있다.
+장기를 한 수씩 배우는 안드로이드 앱. 수는 엔진이 계산하고, 이유는 분석 코드가 판에서 뽑아내고, LLM은 그 사실을 풀어 설명하기만 한다. Gemini 키를 넣으면 코치와 말로 묻고 답하며 둘 수 있다("왜 그렇게 둬?", "그다음 수는?", "왼쪽 마를 올려줘", "무를래"). 평소 화면에는 판만 크게 보이고, 단추와 코치의 말은 필요할 때만 나타난다. 설정에서 "말로 두기"를 켜면 마이크로 두는 화면도 쓸 수 있다.
 
 <img src="docs/board.png" width="320" alt="장기 코치의 추천 화면">
 
@@ -18,7 +18,7 @@
 | 코치 | Gemini (`gemini-3.5-flash-lite` 기본) + 답 검사기 | `core/Gemini.kt` |
 | 대화 | Gemini 함수 호출로 엔진에 묻고, 부탁받은 수를 둔다 | `core/Chat.kt` |
 | 두는 말 | "왼쪽 마를 올려줘", "무르기"는 앱이 규칙으로 알아들음(키 없이도 동작) | `core/MoveWords.kt` |
-| 음성 | 안드로이드 음성 인식과 읽어 주기 | `app/Voice.kt` |
+| 음성 | 안드로이드 음성 인식(설정에서 켠다) | `app/Voice.kt` |
 | 화면 | Jetpack Compose | `app/` |
 
 - 엔진은 두 개를 따로 띄운다. 상대용은 난이도에 맞춰 약하게, 코칭용은 항상 최대 기력(후보수 3개)으로 돈다.
@@ -48,7 +48,7 @@ APK는 `app/build/outputs/apk/release/app-release.apk`에 생긴다. 디버그 �
 3. APK 이름을 `janggi-coach-<버전>.apk`로 바꾸고 태그 `v<버전>`으로 배포판을 만든다. 배포판 설명은 앱의 업데이트 칸에 그대로 보인다.
 
 ```powershell
-gh release create v2.0 janggi-coach-2.0.apk --title "장기 코치 2.0" --notes "바뀐 점"
+gh release create v2.1 janggi-coach-2.1.apk --title "장기 코치 2.1" --notes "바뀐 점"
 ```
 
 엔진을 다시 컴파일하려면 NDK r27c를 설치하고 Git Bash에서 `engine/build_engine.sh`를 실행한다.
@@ -74,5 +74,6 @@ APK에는 키가 없다. 앱의 설정에서 한 번 넣으면 Android Keystore�
 | 말 놓는 소리 "실제 녹음" (앞뒤를 다듬고 크기를 맞춤) | taure의 [Board Game Pieces](https://freesound.org/people/taure/sounds/555190/), [MerciHanrim/janggi](https://github.com/MerciHanrim/janggi)가 자른 파일 | CC0 |
 | 말 놓는 소리 "탁" (`tools/make_move_sounds.py`로 옮김) | [pum005/hansu-janggi](https://github.com/pum005/hansu-janggi)의 `knock()` | GPL-3.0 |
 | 말 놓는 소리 "딱" (`tools/make_move_sounds.py`로 옮김) | [nakyung123/janggi-frontend](https://github.com/nakyung123/janggi-frontend)의 `strike()` | GPL-3.0 |
-| 말 글자와 장군 알림 글자 (`tools/make_piece_font.py`로 추림) | Noto Serif KR, Noto Sans KR | [OFL-1.1](app/src/main/assets/OFL-1.1.txt) |
+| 장기판과 말 그림 (`tools/make_board_art.py`로 오림) | 저장소 주인이 준비한 그림 | 앱과 같음 |
+| 장군 알림 글자 (`tools/make_call_font.py`로 추림) | Noto Serif KR | [OFL-1.1](app/src/main/assets/OFL-1.1.txt) |
 | 단추 그림 (`ic_*.xml`, 소리 단추 제외) | [Material Icons](https://github.com/google/material-design-icons) | Apache-2.0 |

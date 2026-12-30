@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="window">#F3F4F6</color>
+    <color name="window">#F6F4EF</color>
     <color name="icon_background">#EFDBB2</color>
     <style name="Theme.JanggiCoach" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/window</item>

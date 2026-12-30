@@ -42,16 +42,16 @@ class BoardLookTest {
 
     private fun move(from: String, to: String) = Move(Sq.fromLabel(from), Sq.fromLabel(to))
 
-    @Test fun `한자와 한글 말을 그린다`() {
+    @Test fun `받은 그림으로 판과 말을 그린다`() {
         val g = listOf(move("17", "27"), move("14", "24"), move("20", "38"), move("90", "91").let { move("80", "68") })
             .fold(Game.start(cho = Setup.MA_SANG_SANG_MA, han = Setup.MA_SANG_MA_SANG)) { a, m -> if (a.board.isLegal(m, a.turn)) a.play(m) else a }
         rule.setContent {
             AppTheme {
                 Column(Modifier.background(MaterialTheme.colorScheme.background).padding(6.dp)) {
                     BoardView(g.board, Side.CHO, g.lastMove, null, emptyList(), listOf(Sq.fromLabel("57")),
-                        listOf(Arrow(move("34", "35"), BoardColors.threat), Arrow(move("91", "97"), BoardColors.threat), Arrow(move("77", "87"), BoardColors.advice), Arrow(move("28", "58"), BoardColors.advice)), true, {}, Modifier.fillMaxWidth())
+                        listOf(Arrow(move("34", "35"), BoardColors.threat), Arrow(move("91", "97"), BoardColors.threat), Arrow(move("77", "87"), BoardColors.advice), Arrow(move("28", "58"), BoardColors.advice)), {}, Modifier.fillMaxWidth())
                     BoardView(g.board, Side.HAN, null, Sq.fromLabel("83"), g.board.let { listOf(Sq.fromLabel("85"), Sq.fromLabel("87")) }, emptyList(),
-                        emptyList(), false, {}, Modifier.fillMaxWidth().padding(top = 8.dp))
+                        emptyList(), {}, Modifier.fillMaxWidth().padding(top = 8.dp))
                 }
             }
         }
@@ -72,7 +72,7 @@ class BoardLookTest {
         val start = Game.from(Board.fromFen("rnba1abnr/4k4/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/4K4/RNBA1ABNR"), Side.CHO)
         val quiet = start.play(move("57", "47"))
         val game = mutableStateOf(start)
-        rule.setContent { BoardView(game.value.board, Side.HAN, game.value.lastMove, null, emptyList(), emptyList(), emptyList(), true, {}, Modifier.fillMaxWidth()) }
+        rule.setContent { BoardView(game.value.board, Side.HAN, game.value.lastMove, null, emptyList(), emptyList(), emptyList(), {}, Modifier.fillMaxWidth()) }
         rule.waitForIdle()
         rule.mainClock.autoAdvance = false
         fun called() = rule.onNodeWithContentDescription("장기판", substring = true).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
@@ -100,7 +100,7 @@ class BoardLookTest {
         val arrows = listOf("3556", "2038", "2254", "7097", "7664").map { Arrow(Move.fromLabels(it), if (it == "7664") BoardColors.threat else BoardColors.advice) }
         for (a in arrows) assertTrue("${a.move} 규칙에 맞는 수", board.canReach(a.move.from, a.move.to))
         val viewer = mutableStateOf(Side.CHO)
-        rule.setContent { BoardView(board, viewer.value, null, null, emptyList(), emptyList(), arrows, true, {}, Modifier.fillMaxWidth()) }
+        rule.setContent { BoardView(board, viewer.value, null, null, emptyList(), emptyList(), arrows, {}, Modifier.fillMaxWidth()) }
         for (side in Side.entries) {
             rule.runOnUiThread { viewer.value = side }
             val bmp = shot("0_arrows_${side.name.lowercase()}")
@@ -109,7 +109,7 @@ class BoardLookTest {
                 val c = if (side == Side.HAN) 8 - col else col
                 val r = if (side == Side.HAN) 9 - row else row
                 val got = Color(bmp.getPixel(((LEFT + c) * cell).toInt(), ((TOP + r) * cell).toInt()))
-                return abs(got.red - want.red) + abs(got.green - want.green) + abs(got.blue - want.blue) < 0.6f
+                return abs(got.red - want.red) + abs(got.green - want.green) + abs(got.blue - want.blue) < 0.4f
             }
             for (a in arrows) {
                 fun c(sq: Int) = Sq.col(sq).toFloat()

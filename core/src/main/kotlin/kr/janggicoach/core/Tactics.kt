@@ -58,8 +58,9 @@ class Tactics(private val viewer: Side) {
 
     fun noun(b: Board, m: Move) = phrase(b, m, "한 수 쉬기", "잡는 수", "옮기는 수")
     fun pastNoun(b: Board, m: Move) = phrase(b, m, "한 수 쉰 것", "잡은 수", "옮긴 수")
-    /** 소리로 들려줄 말. "상대가 14 병을 24로 옮겼습니다" */
+    /** 두었다고 알리는 말. "상대가 14 병을 24로 옮겼습니다" */
     fun tell(b: Board, m: Move) = phrase(b, m, "${if (b[m.from]?.side == viewer) "우리가" else "상대가"} 한 수 쉬었습니다", "잡았습니다", "옮겼습니다").replaceFirst(Regex("^상대 "), "상대가 ")
+    fun wish(b: Board, m: Move) = phrase(b, m, "한 수 쉬고 싶어 합니다", "잡고 싶어 합니다", "옮기고 싶어 합니다").removePrefix("상대 ")
     fun command(b: Board, m: Move) = phrase(b, m, "이번에는 한 수 쉬세요", "잡으세요", "옮기세요").removePrefix("우리 ")
 
     /** 상대의 수는 "상대가 53 포를 …"처럼 주어를 드러내 뒤 문장과 자연스럽게 이어지게 한다. */

@@ -21,6 +21,8 @@ data class Analysis(
     /** 둘 수 있는 수로만 거른 후보수. 첫 번째가 추천 수다. */
     val lines: List<PvLine>,
     val threat: Threat?,
+    /** 큰 위협은 아니어도 상대가 다음에 두고 싶어 하는 수 */
+    val plan: Move? = null,
 ) {
     val best: PvLine get() = lines.first()
 }
@@ -86,7 +88,9 @@ class Coach(private val engine: UciEngine, val viewer: Side) {
             listOf(PvLine(1, 0, Score(0, null), listOf(legal.first())))
         }
         val full = listOf(complete(game, lines.first(), 4)) + lines.drop(1)
-        return Analysis(game, full, if (game.inCheck) checkThreat(game) else passThreat(game, lines.first().score, timeMs / 3))
+        if (game.inCheck) return checkThreat(game).let { Analysis(game, full, it, it.move) }
+        val next = rivalLine(game, timeMs / 3)
+        return Analysis(game, full, next?.let { passThreat(game, lines.first().score, it) }, next?.pv?.first())
     }
 
     /** 엔진은 탐색을 멈출 때 예상 수순을 한두 수로 잘라 주기도 한다. 모자란 만큼 짧게 더 찾아 잇는다. */
@@ -122,15 +126,23 @@ class Coach(private val engine: UciEngine, val viewer: Side) {
         )
     }
 
-    /** 우리가 한 수 쉰다고 가정하고 상대의 최선 진행을 본다. */
-    private fun passThreat(game: Game, normal: Score, timeMs: Int): Threat? {
+    /** 상대가 무엇을 노리는지 한두 문장으로 */
+    fun rival(a: Analysis): String = a.threat?.let { sentence(it.text) }
+        ?: ("당장 큰 위협은 없습니다." + a.plan?.let { " 상대는 ${tactics.wish(a.game.board, it)}." }.orEmpty())
+
+    /** 우리가 한 수 쉰다고 가정했을 때 상대의 최선 진행. 상대도 쉬겠다면 null */
+    private fun rivalLine(game: Game, timeMs: Int): PvLine? {
         val b = game.board
         val opp = viewer.other
         val line = engine.search(SearchRequest(b.fen(opp), multiPv = 1, moveTimeMs = timeMs.coerceAtLeast(200))).lines.firstOrNull()
             ?.let { complete(Game.from(b, opp), it, 3) } ?: return null
-        val m = line.pv.first()
-        if (m.isPass || !b.isLegal(m, opp)) return null
+        return line.takeIf { l -> l.pv.first().let { !it.isPass && b.isLegal(it, opp) } }
+    }
 
+    private fun passThreat(game: Game, normal: Score, line: PvLine): Threat? {
+        val b = game.board
+        val opp = viewer.other
+        val m = line.pv.first()
         val after = b.after(m)
         val gain = tactics.gainOf(b, m)
         val captured = b[m.to]

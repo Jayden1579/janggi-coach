@@ -28,7 +28,7 @@ class SoundTest {
     @Test fun `말이 놓일 때마다 한 번씩 소리를 낸다`() {
         val heard = ArrayList<Boolean>()
         var g by mutableStateOf(Game.start(cho = Setup.MA_SANG_SANG_MA, han = Setup.MA_SANG_SANG_MA))
-        rule.setContent { BoardView(g.board, Side.CHO, g.lastMove, null, emptyList(), emptyList(), emptyList(), true, {}, onLand = { heard += it }) }
+        rule.setContent { BoardView(g.board, Side.CHO, g.lastMove, null, emptyList(), emptyList(), emptyList(), {}, onLand = { heard += it }) }
         fun play(m: Move) {
             assertTrue("규칙에 맞는 수여야 한다: ${Sq.label(m.from)}→${Sq.label(m.to)}", g.board.isLegal(m, g.turn))
             rule.runOnUiThread { g = g.play(m) }

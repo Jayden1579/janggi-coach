@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
                         Screen.SETUP -> SetupScreen(state, vm)
                         Screen.GAME -> GameScreen(state, vm)
                         Screen.SETTINGS -> SettingsScreen(state, vm)
+                        Screen.INFO -> InfoScreen(vm)
                         Screen.LICENSE -> LicenseScreen(vm)
                     }
                 }
@@ -42,35 +43,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 앱을 벗어나면 듣기와 읽기를 멈춘다. */
+    /** 앱을 벗어나면 듣기를 멈춘다. */
     override fun onStop() {
         vm.quiet()
         super.onStop()
     }
 }
 
-// 나무판과 말이 돋보이도록 바탕은 차분한 회색으로 두고, 강조색은 내 진영의 색(초 파랑, 한 빨강)을 따른다.
+// 나무판과 말이 돋보이도록 바탕은 옅은 종이색으로 두고, 강조색은 내 진영의 색(초 파랑, 한 빨강)을 따른다.
 private fun light(side: Side) = lightColorScheme(
     primary = if (side == Side.CHO) BoardColors.cho else BoardColors.han, onPrimary = Color.White,
     primaryContainer = if (side == Side.CHO) Color(0xFFE1E9F6) else Color(0xFFFAE4E2), onPrimaryContainer = Color(0xFF1C2027),
-    secondaryContainer = Color(0xFFE7E9ED), onSecondaryContainer = Color(0xFF1C2027),
-    background = Color(0xFFF3F4F6), onBackground = Color(0xFF1C2027),
-    surface = Color(0xFFF3F4F6), onSurface = Color(0xFF1C2027),
-    surfaceVariant = Color(0xFFE7E9ED), onSurfaceVariant = Color(0xFF5E6673),
-    surfaceContainer = Color.White, surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFE1E4E9),
-    outline = Color(0xFFB4BAC4), outlineVariant = Color(0xFFDDE0E6),
+    secondaryContainer = Color(0xFFEAE7E0), onSecondaryContainer = Color(0xFF1C2027),
+    background = Color(0xFFF6F4EF), onBackground = Color(0xFF1C2027),
+    surface = Color(0xFFF6F4EF), onSurface = Color(0xFF1C2027),
+    surfaceVariant = Color(0xFFEAE7E0), onSurfaceVariant = Color(0xFF6B665C),
+    surfaceContainer = Color.White, surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFE4E0D8),
+    outline = Color(0xFFB4BAC4), outlineVariant = Color(0xFFE3DFD6),
     error = Color(0xFFC2410C),
 )
 
 private fun dark(side: Side) = darkColorScheme(
-    primary = if (side == Side.CHO) Color(0xFF8FB4F2) else Color(0xFFFF9A92), onPrimary = Color(0xFF14161A),
+    primary = if (side == Side.CHO) Color(0xFF8FB4F2) else Color(0xFFFF9A92), onPrimary = Color(0xFF171614),
     primaryContainer = if (side == Side.CHO) Color(0xFF223452) else Color(0xFF4A2523), onPrimaryContainer = Color(0xFFE8EAEE),
-    secondaryContainer = Color(0xFF2A2E35), onSecondaryContainer = Color(0xFFE8EAEE),
-    background = Color(0xFF14161A), onBackground = Color(0xFFE8EAEE),
-    surface = Color(0xFF14161A), onSurface = Color(0xFFE8EAEE),
-    surfaceVariant = Color(0xFF2A2E35), onSurfaceVariant = Color(0xFFA7AEBA),
-    surfaceContainer = Color(0xFF1E2126), surfaceContainerHigh = Color(0xFF262A30), surfaceContainerHighest = Color(0xFF30353D),
-    outline = Color(0xFF5C6470), outlineVariant = Color(0xFF32373F),
+    secondaryContainer = Color(0xFF2D2B28), onSecondaryContainer = Color(0xFFE8EAEE),
+    background = Color(0xFF171614), onBackground = Color(0xFFE8EAEE),
+    surface = Color(0xFF171614), onSurface = Color(0xFFE8EAEE),
+    surfaceVariant = Color(0xFF2D2B28), onSurfaceVariant = Color(0xFFB0AA9F),
+    surfaceContainer = Color(0xFF211F1D), surfaceContainerHigh = Color(0xFF2A2825), surfaceContainerHighest = Color(0xFF35322E),
+    outline = Color(0xFF5C6470), outlineVariant = Color(0xFF383530),
     error = Color(0xFFFFB086),
 )
 

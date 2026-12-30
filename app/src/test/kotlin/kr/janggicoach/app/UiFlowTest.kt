@@ -22,7 +22,6 @@ open class DesktopEngineApp : JanggiApp() {
     }
 
     override val ear = FakeEar()
-    override val mouth = FakeMouth()
 
     override fun createEngines() = Engines(File(System.getProperty("engine.exe")!!), File(System.getProperty("engine.nnue")!!))
 }
@@ -34,12 +33,6 @@ class FakeEar : Ear {
     override fun start(to: Ear.Listener) { this.to = to }
     override fun finish() {}
     override fun cancel() { to = null }
-}
-
-class FakeMouth : Mouth {
-    val said = ArrayList<String>()
-    override fun speak(text: String, after: Boolean) { said += text }
-    override fun stop() {}
 }
 
 val realKey: String? = System.getenv("JANGGI_KEY_FILE")?.let { f ->
@@ -76,12 +69,16 @@ abstract class UiFlowBase {
     protected fun tap(label: String) {
         val node = rule.onNodeWithContentDescription("장기판", substring = true)
         val w = node.fetchSemanticsNode().size.width
-        val cell = w / (8 + 0.82f + 0.55f)
+        val cell = w / WIDTH
         var c = Sq.col(Sq.fromLabel(label)); var r = Sq.row(Sq.fromLabel(label))
         if (state.active.side == kr.janggicoach.core.Side.HAN) { c = 8 - c; r = 9 - r }
-        node.performTouchInput { click(Offset((0.82f + c) * cell, (0.55f + r) * cell)) }
+        node.performTouchInput { click(Offset((LEFT + c) * cell, (TOP + r) * cell)) }
         rule.waitForIdle()
     }
+
+    /** 숨어 있는 단추를 꺼내서 누른다. */
+    protected fun tray(text: String) { click("코치"); click(text) }
+    protected fun menu(text: String) { click("메뉴"); rule.onAllNodesWithText(text).onLast().performClick(); rule.waitForIdle() }
 
     protected fun click(text: String) { rule.onNode((hasText(text, substring = true) or hasContentDescription(text, substring = true)) and hasClickAction()).performScrollToIfPossible().performClick(); rule.waitForIdle() }
     private fun SemanticsNodeInteraction.performScrollToIfPossible() = try { performScrollTo() } catch (e: AssertionError) { this }

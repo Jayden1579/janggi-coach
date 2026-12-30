@@ -1,5 +1,6 @@
 package kr.janggicoach.app
 
+import android.content.res.Resources
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -15,10 +16,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -27,6 +29,8 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -36,6 +40,8 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kr.janggicoach.core.Board
@@ -50,25 +56,24 @@ import kotlin.math.roundToInt
 data class Arrow(val move: Move, val color: Color)
 
 object BoardColors {
-    val board = Color(0xFFEFDBB2)
-    val line = Color(0xFFA98A5B)
-    val label = Color(0xFF8C7044)
-    val face = Color(0xFFFFFFFF)
-    val rim = Color(0xFFD5CEC2)
-    val shadow = Color(0x24503A14)
-    val cho = Color(0xFF1B4B9B)
-    val han = Color(0xFFCB2B2B)
+    val line = Color(0xFF6B5030)
+    val label = Color(0x996B5030)
+    val shadow = Color(0xFF3A2A10)
+    val cho = Color(0xFF1C3F87)
+    val han = Color(0xFFA31621)
     val threat = Color(0xFFE5484D)
     val advice = Color(0xFF2B7DE9)
     val focus = Color(0xFFF2A516)
-    val last = Color(0xFF7D6134)
+    /** 고른 말과 마지막으로 움직인 말 둘레의 빛 */
+    val picked = Color(0xFF00E5FF)
+    val moved = Color(0xFFFF7A00)
 }
 
-// 좌표 숫자가 놓이는 왼쪽·아래쪽 여백을 반대쪽보다 넓게 둔다.
-internal const val LEFT = 0.82f
-private const val RIGHT = 0.55f
-internal const val TOP = 0.55f
-private const val BOTTOM = 0.82f
+// 말이 되도록 크게 보이게 여백을 줄인다. 좌표 숫자가 놓이는 왼쪽·아래쪽만 조금 넓다.
+internal const val LEFT = 0.62f
+private const val RIGHT = 0.5f
+internal const val TOP = 0.54f
+private const val BOTTOM = 0.68f
 internal const val WIDTH = 8 + LEFT + RIGHT
 private const val HEIGHT = 9 + TOP + BOTTOM
 const val BOARD_RATIO = WIDTH / HEIGHT
@@ -86,7 +91,6 @@ fun BoardView(
     targets: List<Int>,
     highlights: List<Int>,
     arrows: List<Arrow>,
-    hanja: Boolean,
     onTap: (Int) -> Unit,
     modifier: Modifier = Modifier,
     /** 아직 정해지지 않아 글자 없이 그릴 자리 */
@@ -95,7 +99,7 @@ fun BoardView(
     onLand: (Boolean) -> Unit = {},
 ) {
     val measurer = rememberTextMeasurer(cacheSize = 64)
-    val fonts = remember { PieceFonts() }
+    val art = rememberArt()
     val tap by rememberUpdatedState(onTap)
     val land by rememberUpdatedState(onLand)
     val flipped = viewer == Side.HAN
@@ -150,20 +154,21 @@ fun BoardView(
             return Offset((LEFT + c) * cell, (TOP + r) * cell)
         }
 
-        drawBoardLines(cell, ::at)
+        drawWood(cell, art, ::at)
         drawLabels(cell, measurer, ::at, flipped)
 
         val last = lastMove?.takeIf { !it.isPass }
-        last?.let { drawCircle(BoardColors.last.copy(alpha = 0.45f), cell * 0.10f, at(it.from)) }
+        last?.let { drawCircle(BoardColors.moved.copy(alpha = 0.6f), cell * 0.09f, at(it.from)) }
 
         fun piece(sq: Int) {
             val p = board[sq] ?: return
-            val rim = when (sq) {
-                selected -> BoardColors.advice
-                last?.to -> BoardColors.last
+            val light = when (sq) {
+                selected -> BoardColors.picked
+                last?.to -> BoardColors.moved
                 else -> null
             }
-            drawPiece(p, at(sq), cell, measurer, fonts, hanja, rim, blank = sq in blank)
+            // 고른 말은 손에 든 것처럼 조금 커진다.
+            drawPiece(p, at(sq), if (sq == selected) cell * 1.08f else cell, art, light, blank = sq in blank)
         }
         // 화살표가 뛰어넘는 말은 글자가 가려지지 않게 화살표 위에 그린다.
         val ends = arrows.flatMap { listOf(it.move.from, it.move.to) }
@@ -172,7 +177,7 @@ fun BoardView(
         if (moving != null) {
             val a = at(moving.from)
             val b = at(moving.to)
-            drawPiece(board[moving.to]!!, a + (b - a) * progress, cell, measurer, fonts, hanja, BoardColors.last)
+            drawPiece(board[moving.to]!!, a + (b - a) * progress, cell, art, BoardColors.moved)
         }
 
         for (sq in highlights) board[sq]?.let { drawRing(it, at(sq), cell, BoardColors.focus) }
@@ -186,15 +191,17 @@ fun BoardView(
             drawArrow(route, a.color, cell, board[a.move.to]?.let { radiusOf(it.type, cell) + cell * 0.03f } ?: 0f)
         }
         for (sq in jumped) if (sq != moving?.to) piece(sq)
-        checked?.let { drawCheckCall(call.value * CHECK_CALL_MS, it, at(board.king(it)), cell, measurer, fonts) }
+        checked?.let { drawCheckCall(call.value * CHECK_CALL_MS, it, at(board.king(it)), cell, measurer) }
     }
 }
+
+private val CALL_FONT = FontFamily(Font(R.font.check_call))
 
 /** 장군 알림이 보이는 시간 */
 const val CHECK_CALL_MS = 1300
 
 /** 장군을 받은 궁 둘레로 물결이 퍼지고, 판 가운데에 부른 쪽 색으로 "장군!"이 찍혔다가 사라진다. */
-private fun DrawScope.drawCheckCall(ms: Float, checked: Side, king: Offset, cell: Float, measurer: TextMeasurer, fonts: PieceFonts) {
+private fun DrawScope.drawCheckCall(ms: Float, checked: Side, king: Offset, cell: Float, measurer: TextMeasurer) {
     val color = if (checked == Side.CHO) BoardColors.han else BoardColors.cho
     val radius = radiusOf(PieceType.KING, cell)
     for (i in 0..1) {
@@ -204,34 +211,36 @@ private fun DrawScope.drawCheckCall(ms: Float, checked: Side, king: Offset, cell
     val shown = (ms / 130f).coerceAtMost(1f) * ((CHECK_CALL_MS - ms) / 260f).coerceIn(0f, 1f)
     val press = 1f - (ms / 190f).coerceAtMost(1f)
     val em = cell * 2.2f
-    val t = measurer.measure("장군!", TextStyle(fontSize = em.toSp(), fontFamily = fonts.call))
+    val t = measurer.measure("장군!", TextStyle(fontSize = em.toSp(), fontFamily = CALL_FONT))
     val at = center - Offset(t.size.width / 2f, t.size.height / 2f)
     // 큰 글자가 내려와 찍히는 느낌. 말 위에서도 읽히도록 흰 테두리를 두른다.
     scale(1f + 0.7f * press * press, center) {
-        drawText(t, BoardColors.face, at, alpha = shown, drawStyle = Stroke(cell * 0.3f, join = StrokeJoin.Round))
+        drawText(t, Color.White, at, alpha = shown, drawStyle = Stroke(cell * 0.3f, join = StrokeJoin.Round))
         drawText(t, color, at, alpha = shown, drawStyle = Fill)
     }
 }
 
-private fun DrawScope.drawBoardLines(cell: Float, at: (Int) -> Offset) {
-    drawRoundRect(BoardColors.board, size = size, cornerRadius = CornerRadius(cell * 0.12f))
-    val w = cell * 0.02f
-    for (r in 0..9) drawLine(BoardColors.line, at(Sq.of(0, r)), at(Sq.of(8, r)), w)
-    for (c in 0..8) drawLine(BoardColors.line, at(Sq.of(c, 0)), at(Sq.of(c, 9)), w)
-    for (top in intArrayOf(0, 7)) {
-        drawLine(BoardColors.line, at(Sq.of(3, top)), at(Sq.of(5, top + 2)), w)
-        drawLine(BoardColors.line, at(Sq.of(5, top)), at(Sq.of(3, top + 2)), w)
-    }
+private fun DrawScope.drawWood(cell: Float, art: Art, at: (Int) -> Offset) {
+    drawImage(art.board, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Medium)
+    val w = cell * 0.026f
+    fun line(c1: Int, r1: Int, c2: Int, r2: Int) = drawLine(BoardColors.line, at(Sq.of(c1, r1)), at(Sq.of(c2, r2)), w, StrokeCap.Round)
+    for (r in 0..9) line(0, r, 8, r)
+    for (c in 0..8) line(c, 0, c, 9)
+    for (top in intArrayOf(0, 7)) { line(3, top, 5, top + 2); line(5, top, 3, top + 2) }
+    // 포와 졸·병이 놓이는 자리의 표시
+    for (sq in MARKS) for (d in listOf(Offset(1f, 1f), Offset(1f, -1f))) drawLine(BoardColors.line, at(sq) - d * (cell * 0.07f), at(sq) + d * (cell * 0.07f), w, StrokeCap.Round)
 }
 
+private val MARKS = listOf(2, 7).flatMap { r -> listOf(Sq.of(1, r), Sq.of(7, r)) } + listOf(3, 6).flatMap { r -> (0..8 step 2).map { Sq.of(it, r) } }
+
 private fun DrawScope.drawLabels(cell: Float, measurer: TextMeasurer, at: (Int) -> Offset, flipped: Boolean) {
-    val style = TextStyle(color = BoardColors.label, fontSize = (cell * 0.25f).toSp())
+    val style = TextStyle(color = BoardColors.label, fontSize = (cell * 0.2f).toSp())
     fun put(text: String, center: Offset) {
         val t = measurer.measure(text, style)
         drawText(t, topLeft = center - Offset(t.size.width / 2f, t.size.height / 2f))
     }
-    for (c in 0..8) put("${c + 1}", Offset(at(Sq.of(c, 0)).x, size.height - cell * 0.17f))
-    for (r in 0..9) put("${(r + 1) % 10}", Offset(cell * 0.17f, at(Sq.of(if (flipped) 8 else 0, r)).y))
+    for (c in 0..8) put("${c + 1}", Offset(at(Sq.of(c, 0)).x, size.height - cell * 0.12f))
+    for (r in 0..9) put("${(r + 1) % 10}", Offset(cell * 0.1f, at(Sq.of(if (flipped) 8 else 0, r)).y))
 }
 
 /** 모서리를 살짝 둥글린 정팔각형 */
@@ -252,40 +261,67 @@ private fun octagon(center: Offset, radius: Float): Path {
 }
 
 private fun radiusOf(type: PieceType, cell: Float) = cell * when (type) {
-    PieceType.KING -> 0.47f
-    PieceType.GUARD, PieceType.SOLDIER -> 0.33f
-    else -> 0.41f
+    PieceType.KING -> 0.49f
+    PieceType.GUARD, PieceType.SOLDIER -> 0.36f
+    else -> 0.44f
 }
 
-/** 휴대폰에 든 글꼴과 상관없이 말이 똑같이 보이도록 앱에 넣은 글꼴을 쓴다. */
-internal class PieceFonts {
-    val hanja = FontFamily(Font(R.font.piece_hanja))
-    val hangul = FontFamily(Font(R.font.piece_hangul))
-    val call = FontFamily(Font(R.font.check_call))
-}
+/** 판과 말의 그림. `tools/make_board_art.py`가 만든다. */
+internal class Art(private val resources: Resources) {
+    private val loaded = HashMap<Int, ImageBitmap>()
+    private fun load(id: Int) = loaded.getOrPut(id) { ImageBitmap.imageResource(resources, id) }
 
-internal fun DrawScope.drawPiece(p: Piece, center: Offset, cell: Float, measurer: TextMeasurer, fonts: PieceFonts, hanja: Boolean, rim: Color?, blank: Boolean = false) {
-    val radius = radiusOf(p.type, cell)
-    drawPath(octagon(center + Offset(0f, cell * 0.035f), radius), BoardColors.shadow)
-    val body = octagon(center, radius)
-    drawPath(body, BoardColors.face)
-    drawPath(body, rim ?: BoardColors.rim, style = Stroke(cell * if (rim != null) 0.04f else 0.02f))
-    if (blank) {
-        // 무엇이 올지 모르는 말. 가운데 점만 찍는다.
-        drawCircle((if (p.side == Side.CHO) BoardColors.cho else BoardColors.han).copy(alpha = 0.5f), radius * 0.16f, center)
-        return
-    }
-    val em = radius * if (hanja) 1.36f else 1.24f
-    val t = measurer.measure(
-        if (hanja) p.hanja else p.hangul,
-        TextStyle(
-            color = if (p.side == Side.CHO) BoardColors.cho else BoardColors.han,
-            fontSize = em.toSp(),
-            fontFamily = if (hanja) fonts.hanja else fonts.hangul,
-        ),
+    val board get() = load(R.drawable.board_wood)
+    val glow get() = load(R.drawable.glow)
+
+    /** [type]이 null이면 글자 없는 말 */
+    fun piece(side: Side, type: PieceType?) = load(
+        if (side == Side.CHO) when (type) {
+            PieceType.KING -> R.drawable.piece_cho_king
+            PieceType.GUARD -> R.drawable.piece_cho_guard
+            PieceType.CHARIOT -> R.drawable.piece_cho_chariot
+            PieceType.CANNON -> R.drawable.piece_cho_cannon
+            PieceType.HORSE -> R.drawable.piece_cho_horse
+            PieceType.ELEPHANT -> R.drawable.piece_cho_elephant
+            PieceType.SOLDIER -> R.drawable.piece_cho_soldier
+            null -> R.drawable.piece_cho_blank
+        } else when (type) {
+            PieceType.KING -> R.drawable.piece_han_king
+            PieceType.GUARD -> R.drawable.piece_han_guard
+            PieceType.CHARIOT -> R.drawable.piece_han_chariot
+            PieceType.CANNON -> R.drawable.piece_han_cannon
+            PieceType.HORSE -> R.drawable.piece_han_horse
+            PieceType.ELEPHANT -> R.drawable.piece_han_elephant
+            PieceType.SOLDIER -> R.drawable.piece_han_soldier
+            null -> R.drawable.piece_han_blank
+        },
     )
-    // 두 글꼴 모두 글자가 기준선 위 0.38em을 중심으로 그려져 있다.
-    drawText(t, topLeft = Offset(center.x - t.size.width / 2f, center.y + em * 0.38f - t.firstBaseline))
+
+    companion object { var shared: Art? = null }
+}
+
+/** 화면마다 다시 읽지 않도록 한 벌만 둔다. */
+@Composable
+internal fun rememberArt(): Art {
+    val app = LocalContext.current.applicationContext
+    return remember { Art.shared ?: Art(app.resources).also { Art.shared = it } }
+}
+
+private fun DrawScope.drawSquare(image: ImageBitmap, center: Offset, radius: Float, alpha: Float = 1f, tint: Color? = null) = drawImage(
+    image, dstOffset = IntOffset((center.x - radius).roundToInt(), (center.y - radius).roundToInt()), dstSize = IntSize((radius * 2).roundToInt(), (radius * 2).roundToInt()),
+    alpha = alpha, colorFilter = tint?.let { ColorFilter.tint(it) }, filterQuality = FilterQuality.Medium,
+)
+
+/** 빛 그림에서 말의 가장자리가 놓이는 자리. make_board_art.py의 GLOW_EDGE와 같다. */
+private const val GLOW_EDGE = 0.70f
+
+internal fun DrawScope.drawPiece(p: Piece, center: Offset, cell: Float, art: Art, light: Color?, blank: Boolean = false) {
+    val radius = radiusOf(p.type, cell)
+    drawSquare(art.glow, center + Offset(0f, cell * 0.05f), radius * 0.97f / 0.80f, 0.55f, BoardColors.shadow)
+    if (light != null) drawSquare(art.glow, center, radius * 1.04f / GLOW_EDGE, tint = light)
+    drawSquare(art.piece(p.side, p.type.takeIf { !blank }), center, radius)
+    // 무엇이 올지 모르는 말. 가운데 점만 찍는다.
+    if (blank) drawCircle((if (p.side == Side.CHO) BoardColors.cho else Color.White).copy(alpha = 0.5f), radius * 0.14f, center)
 }
 
 /** 말 둘레의 팔각 테두리 */
@@ -294,10 +330,9 @@ private fun DrawScope.drawRing(p: Piece, center: Offset, cell: Float, color: Col
 
 /** 판 밖에서 말 하나만 보여 줄 때 쓴다. */
 @Composable
-fun PieceIcon(piece: Piece, hanja: Boolean, modifier: Modifier = Modifier) {
-    val measurer = rememberTextMeasurer()
-    val fonts = remember { PieceFonts() }
-    Canvas(modifier) { drawPiece(piece, center, size.minDimension, measurer, fonts, hanja, null) }
+fun PieceIcon(piece: Piece, modifier: Modifier = Modifier) {
+    val art = rememberArt()
+    Canvas(modifier) { drawPiece(piece, center, size.minDimension, art, null) }
 }
 
 /**

@@ -46,6 +46,26 @@ class CoachEngineTest {
         }
     }
 
+    @Test fun `상대의 노림수를 말하고 화살표로 그릴 수를 준다`() {
+        TestSupport.engine(2).use { e ->
+            val coach = Coach(e, Side.CHO)
+            // 위협이 없는 첫 판에서도 상대가 두고 싶어 하는 수는 알려 준다.
+            val calm = Game.start(Setup.MA_SANG_SANG_MA, Setup.MA_SANG_MA_SANG)
+            val a = coach.analyse(calm, 600)
+            assertNull(a.threat)
+            assertTrue(calm.board.isLegal(a.plan!!, Side.HAN) && !a.plan!!.isPass)
+            println(coach.rival(a))
+            assertTrue(coach.rival(a), Regex("당장 큰 위협은 없습니다\\. 상대는 \\d\\d .+ 싶어 합니다\\.").matches(coach.rival(a)))
+            // 한의 차가 지켜지지 않은 우리 차를 노린다.
+            val danger = Game.from(Board.fromFen("3k5/9/9/r7R/9/9/9/9/3K5/9"), Side.CHO)
+            val t = coach.analyse(danger, 600)
+            println(coach.rival(t))
+            assertEquals(Sq.fromLabel("94"), t.threat!!.move.to)
+            assertEquals(t.threat!!.move, t.plan)
+            assertTrue(coach.rival(t), "94 차" in coach.rival(t))
+        }
+    }
+
     @Test fun `추천과 복기 해설을 만든다`() {
         val live = System.getenv("JANGGI_KEY_FILE")?.let { f ->
             val l = File(f).readLines(); GeminiCoach(l[l.indexOfFirst { "유료" in it } + 1].trim())

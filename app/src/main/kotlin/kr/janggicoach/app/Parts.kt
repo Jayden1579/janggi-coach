@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -87,19 +88,20 @@ internal fun GradeBadge(g: Grade) {
 
 private val FULL = mapOf(PieceType.CHARIOT to 2, PieceType.CANNON to 2, PieceType.HORSE to 2, PieceType.ELEPHANT to 2, PieceType.GUARD to 2, PieceType.SOLDIER to 5)
 
-/** 한쪽의 점수와 잡은 말 */
+/** 한쪽의 점수와 잡은 말. 둘 차례인 쪽이 또렷하다. */
 @Composable
-internal fun PlayerStrip(board: Board, side: Side, who: String, active: Boolean, status: String?, hanja: Boolean) {
-    Row(Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        PieceIcon(Piece(side, PieceType.KING), hanja, Modifier.size(26.dp))
-        Spacer(Modifier.width(6.dp))
-        val pts = board.points(side).let { if (side == Side.HAN) "${it + HAN_BONUS}" else "$it" }
-        Text("$who ${pts}점", style = MaterialTheme.typography.bodyMedium, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
-        Spacer(Modifier.width(8.dp))
-        val left = board.squaresOf(side.other).groupingBy { board[it]!!.type }.eachCount()
-        val taken = FULL.flatMap { (t, n) -> List((n - (left[t] ?: 0)).coerceAtLeast(0)) { t } }
-        Row(Modifier.weight(1f), Arrangement.spacedBy((-7).dp)) { taken.forEach { PieceIcon(Piece(side.other, it), hanja, Modifier.requiredSize(20.dp)) } }
-        status?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+internal fun PlayerStrip(board: Board, side: Side, active: Boolean, status: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(30.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).alpha(if (active) 1f else 0.5f), verticalAlignment = Alignment.CenterVertically) {
+            PieceIcon(Piece(side, PieceType.KING), Modifier.size(24.dp))
+            val pts = board.points(side).let { if (side == Side.HAN) "${it + HAN_BONUS}" else "$it" }
+            Text(pts, Modifier.padding(horizontal = 8.dp).semantics { contentDescription = "${side.label} ${pts}점" + if (active) ", 둘 차례" else "" },
+                style = MaterialTheme.typography.labelLarge, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+            val left = board.squaresOf(side.other).groupingBy { board[it]!!.type }.eachCount()
+            val taken = FULL.flatMap { (t, n) -> List((n - (left[t] ?: 0)).coerceAtLeast(0)) { t } }
+            Row(horizontalArrangement = Arrangement.spacedBy((-7).dp)) { taken.forEach { PieceIcon(Piece(side.other, it), Modifier.requiredSize(22.dp)) } }
+        }
+        status()
     }
 }
 
