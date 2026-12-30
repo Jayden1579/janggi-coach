@@ -23,7 +23,7 @@ def save(img, name, quality=90):
     print(name, img.size, (OUT / f"{name}.webp").stat().st_size, "바이트")
 
 
-def cut(path, side):
+def cut(path):
     rgba = np.array(Image.open(path).convert("RGBA"))
     label, _ = ndimage.label(rgba[..., 3] > 100)
     boxes = [s for s in ndimage.find_objects(label) if s[0].stop - s[0].start > 150]
@@ -33,10 +33,7 @@ def cut(path, side):
         rows, cols = boxes[i]
         cy, cx = (rows.start + rows.stop) / 2, (cols.start + cols.stop) / 2
         half = max(rows.stop - rows.start, cols.stop - cols.start) / 2 + 2
-        img = Image.fromarray(rgba).resize((SIZE, SIZE), Image.LANCZOS, (cx - half, cy - half, cx + half, cy + half))
-        save(img, f"piece_{side}_{name}")
-        if name == "horse":
-            save(blank(img), f"piece_{side}_blank")
+        yield name, Image.fromarray(rgba).resize((SIZE, SIZE), Image.LANCZOS, (cx - half, cy - half, cx + half, cy + half))
 
 
 def blank(img):
@@ -54,6 +51,36 @@ def blank(img):
     a[..., :3] = np.where(glyph[..., None], fit, a[..., :3]) * soft + a[..., :3] * (1 - soft)
     a[..., :3] = np.where(glyph[..., None], fit, a[..., :3])
     return Image.fromarray(a.clip(0, 255).astype(np.uint8))
+
+
+def white(body):
+    """푸른 기를 뺀 흰 기물. 밝고 어두운 모양은 그대로 둔다."""
+    a = np.array(body).astype(float)
+    light = a[..., :3].mean(2, keepdims=True)
+    face = np.median(light[80:144, 80:144])
+    a[..., :3] = (light / face) ** 1.15 * np.array([250, 248, 244])
+    return a
+
+
+def redden(img, body):
+    """붉은 바탕에 새긴 크림색 글자를 떠서 흰 기물에 진홍색으로 옮긴다."""
+    a = np.array(img).astype(float)
+    # 붉은 바탕은 초록빛이 거의 없고 글자는 많다.
+    ink = np.clip((a[..., 1] - 45) / 90, 0, 1)
+    y, x = np.mgrid[-1:1:SIZE * 1j, -1:1:SIZE * 1j]
+    # 가장자리의 반사광은 글자가 아니다.
+    ink *= np.maximum(np.maximum(abs(x), abs(y)), (abs(x) + abs(y)) / 1.4142) < 0.74
+    # 새긴 깊이가 보이도록 원래 글자의 밝기 차이를 조금 남긴다.
+    deep = a[..., :3].mean(2)
+    shade = np.clip(1 + (deep - np.percentile(deep[ink > 0.9], 60)) / 255 * 0.55, 0.78, 1.06)
+    red = np.array(RED) * shade[..., None]
+    out = body.copy()
+    out[..., :3] = red * ink[..., None] + body[..., :3] * (1 - ink[..., None])
+    return Image.fromarray(out.clip(0, 255).astype(np.uint8))
+
+
+# 정통 진홍색 #D1121C
+RED = (0xD1, 0x12, 0x1C)
 
 
 def fill(a, mask):
@@ -110,7 +137,14 @@ GLOW_EDGE = 0.70
 
 if __name__ == "__main__":
     han, cho, board = sys.argv[1:4]
-    cut(han, "han")
-    cut(cho, "cho")
+    for name, img in cut(cho):
+        save(img, f"piece_cho_{name}")
+        if name == "horse":
+            clean = blank(img)
+            save(clean, "piece_cho_blank")
+    body = white(clean)
+    save(Image.fromarray(body.clip(0, 255).astype(np.uint8)), "piece_han_blank")
+    for name, img in cut(han):
+        save(redden(img, body), f"piece_han_{name}")
     wood(board)
     glow()

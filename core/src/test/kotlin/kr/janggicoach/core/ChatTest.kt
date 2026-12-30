@@ -192,7 +192,7 @@ class ChatTest {
             val coach = Coach(e, Side.CHO)
             val opp = Opponent(e, kotlin.random.Random(3))
             var g = Game.start(Setup.MA_SANG_SANG_MA, Setup.MA_SANG_MA_SANG)
-            repeat(3) { g = g.play(coach.analyse(g, 300).best.pv.first()); g = g.play(opp.chooseMove(g, Difficulty.BEGINNER)) }
+            repeat(3) { g = g.play(coach.analyse(g, 300).best.pv.first()); g = g.play(opp.chooseMove(g, Rank.kyu(15))) }
             val a = coach.analyse(g, 1200)
             val chat = CoachChat(coach, Difficulty.BEGINNER)
             val client = GeminiClient(key!!, CoachModel.LITE)

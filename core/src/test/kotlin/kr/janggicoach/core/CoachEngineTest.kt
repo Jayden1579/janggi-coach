@@ -36,10 +36,10 @@ class CoachEngineTest {
     @Test fun `모든 난이도가 규칙에 맞는 수를 둔다`() {
         TestSupport.engine().use { e ->
             val opp = Opponent(e, Random(7))
-            for (d in Difficulty.entries) {
+            for (d in listOf(Rank.kyu(18), Rank.kyu(9), Rank.kyu(1), Rank.dan(1), Rank.dan(9))) {
                 var g = Game.start(Setup.MA_SANG_MA_SANG, Setup.SANG_MA_MA_SANG)
                 val t0 = System.nanoTime()
-                val plies = if (d == Difficulty.ADVANCED) 2 else 12
+                val plies = if (d >= Rank.dan(1)) 2 else 12
                 repeat(plies) { if (g.result == null) { val m = opp.chooseMove(g, d); assertTrue(m in g.legalMoves()); g = g.play(m) } }
                 println("${d.label}: ${(System.nanoTime() - t0) / 1_000_000 / plies}ms/수  " + g.moves.joinToString(" ") { Sq.label(it.from) + Sq.label(it.to) })
             }
@@ -87,7 +87,7 @@ class CoachEngineTest {
                 println("   둔 수 ${played.uci} → ${r.grade.label}")
                 r.report?.let { reviews++; show("복기 $turn", it, if (reviews == 1) live else null) }
                 g = g.play(played)
-                if (g.result == null) g = g.play(opp.chooseMove(g, Difficulty.BEGINNER))
+                if (g.result == null) g = g.play(opp.chooseMove(g, Rank.kyu(15)))
             }
         }
     }

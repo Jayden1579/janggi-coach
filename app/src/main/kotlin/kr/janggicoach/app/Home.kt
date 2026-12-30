@@ -1,6 +1,7 @@
 package kr.janggicoach.app
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -15,6 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -23,8 +27,10 @@ import kr.janggicoach.core.Difficulty
 import kr.janggicoach.core.Game
 import kr.janggicoach.core.Piece
 import kr.janggicoach.core.PieceType
+import kr.janggicoach.core.Rank
 import kr.janggicoach.core.Setup
 import kr.janggicoach.core.Side
+import kotlin.math.roundToInt
 
 /** 고른 진영과 상차림이 판에 그대로 보이는 첫 화면 */
 @Composable
@@ -40,7 +46,7 @@ fun SetupScreen(state: UiState, vm: GameViewModel) {
                 }
             } else {
                 // 나머지 고를 것들이 한 화면에 들어오도록 판의 크기를 맞춘다.
-                val w = min(maxWidth - 32.dp, (maxHeight - 340.dp).coerceAtLeast(240.dp) * BOARD_RATIO)
+                val w = min(maxWidth - 32.dp, (maxHeight - 320.dp).coerceAtLeast(240.dp) * BOARD_RATIO)
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Hero(state, vm, Modifier.width(w))
                     Options(state, vm)
@@ -105,6 +111,32 @@ private val RIVAL = mapOf(
     Difficulty.INTERMEDIATE to PieceType.CANNON, Difficulty.ADVANCED to PieceType.CHARIOT,
 )
 
+/** 상대의 급과 단을 고르는 줄 */
+@Composable
+private fun RankPick(c: GameConfig, vm: GameViewModel) {
+    fun set(step: Int) { if (step in 0..Rank.MAX && step != c.rank.step) vm.setConfig(c.copy(rank = Rank(step))) }
+    Surface(Modifier.fillMaxWidth().padding(top = 10.dp), RoundedCornerShape(16.dp), MaterialTheme.colorScheme.surfaceContainer, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Row(Modifier.height(64.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            PieceIcon(Piece(c.side.other, RIVAL.getValue(c.rank.difficulty)), Modifier.size(42.dp))
+            Column(Modifier.width(62.dp).padding(start = 10.dp)) {
+                Text(c.rank.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(c.rank.difficulty.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Step("−", "한 단계 약하게", c.rank.step > 0) { set(c.rank.step - 1) }
+            Slider(
+                c.rank.step.toFloat(), { set(it.roundToInt()) }, Modifier.weight(1f).semantics { contentDescription = "상대 실력"; stateDescription = c.rank.label },
+                valueRange = 0f..Rank.MAX.toFloat(), steps = Rank.MAX - 1,
+                colors = SliderDefaults.colors(activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent, inactiveTrackColor = MaterialTheme.colorScheme.secondaryContainer),
+            )
+            Step("+", "한 단계 세게", c.rank.step < Rank.MAX) { set(c.rank.step + 1) }
+        }
+    }
+}
+
+@Composable
+private fun Step(sign: String, label: String, enabled: Boolean, onClick: () -> Unit) =
+    IconButton(onClick, Modifier.size(44.dp).semantics { contentDescription = label }, enabled) { Text(sign, style = MaterialTheme.typography.headlineSmall) }
+
 @Composable
 private fun Options(state: UiState, vm: GameViewModel) {
     val c = state.config
@@ -123,14 +155,7 @@ private fun Options(state: UiState, vm: GameViewModel) {
                 }
             }
         }
-        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Difficulty.entries.forEach { d ->
-                Pick(c.difficulty == d, { vm.setConfig(c.copy(difficulty = d)) }, Modifier.weight(1f)) {
-                    PieceIcon(Piece(c.side.other, RIVAL.getValue(d)), Modifier.size(44.dp))
-                    Text(d.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
+        RankPick(c, vm)
         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             LearnMode.entries.forEach { m ->
                 Pick(c.mode == m, { vm.setConfig(c.copy(mode = m)) }, Modifier.weight(1f)) {
@@ -181,7 +206,7 @@ private fun Resume(state: UiState, vm: GameViewModel) {
             BoardView(g.board, c.side, null, null, emptyList(), emptyList(), emptyList(), onTap = { vm.resume() }, modifier = Modifier.height(52.dp).clip(RoundedCornerShape(4.dp)))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text("이어서 하기", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text("${c.difficulty.label} · ${g.ply}수", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${c.rank.label} · ${g.ply}수", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Glyph(R.drawable.ic_play, null, Modifier.padding(end = 8.dp).size(24.dp), MaterialTheme.colorScheme.primary)
         }

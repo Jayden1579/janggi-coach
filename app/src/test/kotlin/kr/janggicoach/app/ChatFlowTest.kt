@@ -71,7 +71,7 @@ class ChatFlowTest : ScriptedBase() {
     @Test fun `말로 두고 무르고 판에서 보여 준다`() = scripted {
             click("대국 시작")
             until("분석") { state.analysed || state.report != null }
-            tray("대화"); assertTrue(state.chatOpen)
+            click("대화"); assertTrue(state.chatOpen)
             rule.onNodeWithContentDescription("말하기").assertDoesNotExist()
 
             // 부탁하면 둔다
@@ -133,7 +133,7 @@ class LiveChatTest : UiFlowBase() {
         rule.runOnUiThread { vm().saveKey("시험") }
         click("대국 시작")
         until("추천") { state.report != null && !state.explaining }
-        tray("대화")
+        click("대화")
         shot("19_live_start")
         val best = state.report!!.best
         ask("왜 그렇게 둬야 해?")

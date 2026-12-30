@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config
 class PracticeFlowTest : UiFlowBase() {
     @Test fun `한으로 먼저 두고 배우기 모드에서 실수를 짚어 준다`() {
         rule.runOnUiThread {
-            vm().setConfig(GameConfig(Side.HAN, Difficulty.ELEMENTARY, LearnMode.PRACTICE, Setup.MA_SANG_MA_SANG, Setup.MA_SANG_SANG_MA))
+            vm().setConfig(GameConfig(Side.HAN, Rank.kyu(9), LearnMode.PRACTICE, Setup.MA_SANG_MA_SANG, Setup.MA_SANG_SANG_MA))
         }
         if (realKey != null) rule.runOnUiThread { vm().saveKey("시험") }
         click("대국 시작")
@@ -22,9 +22,7 @@ class PracticeFlowTest : UiFlowBase() {
         assertNull("차례가 와도 말이 뜨지 않는다", state.toast)
         shot("7_practice_turn")
 
-        // 평소에는 숨은 단추를 꺼내 상대의 노림수를 본다. 말은 시간이 지나면 사라지고 화살표는 남는다.
-        rule.onNodeWithText("상대 노림수는?").assertDoesNotExist()
-        click("코치"); shot("7_tray")
+        // 단추는 처음부터 보인다. 노림수의 말은 시간이 지나면 사라진다.
         click("상대 노림수는?")
         assertEquals(Look.THREAT, state.look)
         assertNotNull(state.toast)
@@ -33,7 +31,6 @@ class PracticeFlowTest : UiFlowBase() {
         shot("7_threat")
         until("말이 사라짐") { state.toast == null }
         assertEquals(Look.THREAT, state.look)
-        rule.onNodeWithText("상대 노림수는?").assertDoesNotExist()
 
         // 앱의 기준으로도 악수인 수를 찾아 일부러 둔다. 마땅한 악수가 없는 국면이면 좋은 수로 넘긴다.
         val (g, bad) = UciEngine(listOf(System.getProperty("engine.exe")!!), mapOf("EvalFile" to System.getProperty("engine.nnue")!!.replace('\\', '/'))).use { e ->
@@ -60,11 +57,19 @@ class PracticeFlowTest : UiFlowBase() {
         if (realKey != null) until("AI 해설") { !state.explaining }
         println("복기: ${state.explanation}")
         shot("8_review")
+        // 실수를 짚는 말은 고를 때까지 남는다.
+        repeat(30) { org.robolectric.shadows.ShadowLooper.idleMainLooper(1000, java.util.concurrent.TimeUnit.MILLISECONDS); rule.mainClock.advanceTimeBy(1000) }
+        rule.waitForIdle()
+        assertNull(state.toast); assertEquals(Phase.REVIEW, state.phase)
+        rule.onNodeWithText("무엇이 문제였나").assertExists()
+        rule.onNodeWithContentDescription("숨기기").assertDoesNotExist()
+        click("접기"); rule.onNodeWithText("무엇이 문제였나").assertDoesNotExist(); rule.onNodeWithText(state.explanation!!.headline).assertExists()
+        click("왜?"); shot("8_review_later")
         click("다시 두기")
         assertEquals(g.ply, state.game!!.ply)
 
         until("분석") { state.analysed }
-        tray("어디에 둘까?")
+        click("어디에 둘까?")
         until("권하는 수") { state.report != null }
         assertEquals(Look.MOVE, state.look)
         shot("9_hint")
@@ -76,6 +81,8 @@ class PracticeFlowTest : UiFlowBase() {
         assertTrue(moved.shift!!.contains("%p"))
         assertNotNull(state.win)
 
+        assertTrue("상대 예상 수는 처음부터 켜져 있다", state.settings.showRival)
+        menu("상대 예상 수 끄기"); assertFalse(state.settings.showRival)
         menu("승리 확률 끄기"); assertFalse(state.settings.showWin)
         rule.onNodeWithContentDescription("승리 확률", substring = true).assertDoesNotExist()
         shot("9_no_win")

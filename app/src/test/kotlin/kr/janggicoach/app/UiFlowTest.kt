@@ -76,8 +76,6 @@ abstract class UiFlowBase {
         rule.waitForIdle()
     }
 
-    /** 숨어 있는 단추를 꺼내서 누른다. */
-    protected fun tray(text: String) { click("코치"); click(text) }
     protected fun menu(text: String) { click("메뉴"); rule.onAllNodesWithText(text).onLast().performClick(); rule.waitForIdle() }
 
     protected fun click(text: String) { rule.onNode((hasText(text, substring = true) or hasContentDescription(text, substring = true)) and hasClickAction()).performScrollToIfPossible().performClick(); rule.waitForIdle() }

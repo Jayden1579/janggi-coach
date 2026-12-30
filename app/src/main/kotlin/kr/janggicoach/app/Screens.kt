@@ -66,6 +66,7 @@ fun SettingsScreen(state: UiState, vm: GameViewModel) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Pad)) {
             Group("화면") {
                 Toggle(v.showWin, "승리 확률", vm::toggleWin)
+                Toggle(v.showRival, "상대 예상 수", vm::toggleRival)
                 Toggle(v.voiceOn, "말로 두기", vm::toggleVoice)
             }
             Group("소리") {
@@ -108,6 +109,7 @@ fun InfoScreen(vm: GameViewModel) = Column(Modifier.fillMaxSize().safeDrawingPad
             Text(
                 "빅장이 없는 현대 규칙을 씁니다. 장군이 아닐 때는 한 수 쉴 수 있고, 서로 쉬면 남은 점수(차 13, 포 7, 마 5, 상 3, 사 3, 졸·병 2, 한은 덤 1.5)로 승부를 가립니다. 같은 수를 계속 되풀이하면 반칙패입니다.\n\n" +
                     "승리 확률은 양쪽이 끝까지 잘 둔다고 보고 엔진이 매긴 점수를 바꾼 추정값입니다.\n\n" +
+                    "급과 단은 이 앱에서 매긴 세기의 순서이며 공인 급수와는 다릅니다.\n\n" +
                     "좌표는 세로줄 번호(1~9) 다음에 가로줄 번호(1~9, 0)를 붙여 읽습니다. 초의 중앙 졸은 57입니다.",
                 style = style, color = muted,
             )

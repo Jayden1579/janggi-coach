@@ -60,7 +60,7 @@ object BoardColors {
     val label = Color(0x996B5030)
     val shadow = Color(0xFF3A2A10)
     val cho = Color(0xFF1C3F87)
-    val han = Color(0xFFA31621)
+    val han = Color(0xFFC8102E)
     val threat = Color(0xFFE5484D)
     val advice = Color(0xFF2B7DE9)
     val focus = Color(0xFFF2A516)
@@ -321,7 +321,7 @@ internal fun DrawScope.drawPiece(p: Piece, center: Offset, cell: Float, art: Art
     if (light != null) drawSquare(art.glow, center, radius * 1.04f / GLOW_EDGE, tint = light)
     drawSquare(art.piece(p.side, p.type.takeIf { !blank }), center, radius)
     // 무엇이 올지 모르는 말. 가운데 점만 찍는다.
-    if (blank) drawCircle((if (p.side == Side.CHO) BoardColors.cho else Color.White).copy(alpha = 0.5f), radius * 0.14f, center)
+    if (blank) drawCircle((if (p.side == Side.CHO) BoardColors.cho else BoardColors.han).copy(alpha = 0.5f), radius * 0.14f, center)
 }
 
 /** 말 둘레의 팔각 테두리 */

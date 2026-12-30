@@ -60,7 +60,7 @@ class VoiceFlowTest : ScriptedBase() {
         // 대화 화면의 마이크도 같은 방식으로 보낸다
         menu("손으로 두기")
         assertFalse(state.settings.voice)
-        tray("대화")
+        click("대화")
         click("말하기"); rule.runOnUiThread { app.ear.to!!.onText("상대는 뭘 노리"); app.ear.to!!.onLevel(0.5f) }
         shot("34_chat_listening")
         say("큰 위협은 없습니다."); rule.runOnUiThread { app.ear.to!!.onDone(listOf("상대는 뭘 노리고 있어")) }; answered()
@@ -107,11 +107,11 @@ class PhoneEarTest {
 abstract class LookBase : UiFlowBase() {
     /** 첫 화면, 대국, 음성 화면을 차례로 찍는다. */
     protected fun look(name: String, side: Side) {
-        rule.runOnUiThread { vm().saveKey("시험"); vm().setConfig(GameConfig(side, Difficulty.INTERMEDIATE, LearnMode.GUIDED, Setup.SANG_MA_MA_SANG, Setup.MA_SANG_MA_SANG)) }
+        rule.runOnUiThread { vm().saveKey("시험"); vm().setConfig(GameConfig(side, Rank.kyu(3), LearnMode.GUIDED, Setup.SANG_MA_MA_SANG, Setup.MA_SANG_MA_SANG)) }
         shot("${name}_home")
         click("대국 시작"); until("추천") { state.report != null }; shot("${name}_game")
-        click("코치"); shot("${name}_tray"); click("대화"); shot("${name}_chat"); click("대화 닫기")
-        rule.runOnUiThread { vm().toggleVoice() }; tray("말로 두기"); shot("${name}_voice")
+        click("대화"); shot("${name}_chat"); click("대화 닫기")
+        rule.runOnUiThread { vm().toggleVoice() }; click("말로 두기"); shot("${name}_voice")
         click("뒤로"); shot("${name}_home2")
         click("설정"); shot("${name}_settings")
     }

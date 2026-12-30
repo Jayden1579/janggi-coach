@@ -55,6 +55,9 @@ private enum class Ask(val title: String, val confirm: String) { PASS("한 수 �
 
 private val BAR = 44.dp
 private val STRIP = 30.dp
+/** 아래 단추들의 높이 */
+private val DOCK = 106.dp
+private val REVIEW_DOCK = 58.dp
 
 @Composable
 fun GameScreen(state: UiState, vm: GameViewModel) {
@@ -109,6 +112,7 @@ private fun GameBar(state: UiState, vm: GameViewModel, onAsk: (Ask) -> Unit) {
                 if (v.voice && vm.canPass) Entry("한 수 쉬기") { onAsk(Ask.PASS) }
                 if (v.voice) Entry("손으로 두기") { vm.setVoice(false) }
                 Entry(if (v.showWin) "승리 확률 끄기" else "승리 확률 켜기", vm::toggleWin)
+                Entry(if (v.showRival) "상대 예상 수 끄기" else "상대 예상 수 켜기", vm::toggleRival)
                 Entry(if (v.soundOn) "소리 끄기" else "소리 켜기", vm::toggleSound)
                 Entry("설정") { vm.open(Screen.SETTINGS) }
             }
@@ -116,18 +120,17 @@ private fun GameBar(state: UiState, vm: GameViewModel, onAsk: (Ask) -> Unit) {
     }
 }
 
-/** 판만 크게 보이고, 단추와 말은 필요할 때만 나타나는 화면 */
+/** 판이 크게 보이고, 코치의 말은 필요할 때만 나타나는 화면 */
 @Composable
 private fun Play(state: UiState, vm: GameViewModel, onAsk: (Ask) -> Unit) {
     // 글을 쓰는 동안에는 판과 대화만 남긴다.
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    var tray by remember { mutableStateOf(false) }
     val chat = state.chatOpen
-    val tap = { sq: Int -> tray = false; vm.tap(sq) }
+    val dock = if (state.phase == Phase.REVIEW) REVIEW_DOCK else DOCK
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = min(maxWidth * 0.62f, maxHeight * BOARD_RATIO)
         if (maxWidth > maxHeight) Row(Modifier.fillMaxSize()) {
-            TheBoard(state, vm, Modifier.width(wide).align(Alignment.CenterVertically), tap)
+            TheBoard(state, vm, Modifier.width(wide).align(Alignment.CenterVertically))
             Column(Modifier.weight(1f).fillMaxHeight().padding(start = 8.dp)) {
                 if (!typing) {
                     GameBar(state, vm, onAsk)
@@ -136,38 +139,45 @@ private fun Play(state: UiState, vm: GameViewModel, onAsk: (Ask) -> Unit) {
                     if (state.settings.showWin) WinBar(state, Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
                 }
                 if (chat) ChatPanel(state, vm, Modifier.weight(1f), typing)
-                else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), Alignment.BottomCenter) { Floating(state, vm, tray, { tray = it }, maxHeight - 72.dp, onAsk) }
+                else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), Alignment.BottomCenter) { Floating(state, vm, maxHeight - dock, onAsk) }
             }
         } else {
             val win = if (state.settings.showWin && !typing) 28.dp else 0.dp
             val fixed = if (typing) 0.dp else BAR + STRIP * 2 + win
-            val below = if (!chat) 66.dp else if (typing) 150.dp else 230.dp
+            val below = if (!chat) DOCK else if (typing) 150.dp else 230.dp
             val w = min(maxWidth, (maxHeight - fixed - below).coerceAtLeast(200.dp) * BOARD_RATIO)
             val spare = (maxHeight - fixed - w / BOARD_RATIO).coerceAtLeast(0.dp)
+            val top = (spare - DOCK).coerceAtLeast(0.dp) * 0.2f
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (!typing) GameBar(state, vm, onAsk)
                 // 남는 자리는 말과 단추가 뜨는 아래쪽에 더 둔다.
-                if (!chat) Spacer(Modifier.height((spare - 66.dp).coerceAtLeast(0.dp) * 0.25f))
+                if (!chat) Spacer(Modifier.height(top))
                 Column(Modifier.width(w)) {
                     if (!typing) Strip(state, mine = false)
-                    TheBoard(state, vm, Modifier.fillMaxWidth(), tap)
+                    TheBoard(state, vm, Modifier.fillMaxWidth())
                     if (!typing) Strip(state, mine = true)
                 }
                 if (win > 0.dp) WinBar(state, Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
                 if (chat) ChatPanel(state, vm, Modifier.weight(1f), typing)
             }
-            if (!chat) Floating(state, vm, tray, { tray = it }, max(150.dp, (spare - 66.dp) * 0.75f), onAsk)
+            if (!chat) Floating(state, vm, max(120.dp, spare - top - dock), onAsk)
         }
     }
 }
 
 @Composable
-internal fun TheBoard(state: UiState, vm: GameViewModel, modifier: Modifier, onTap: (Int) -> Unit = vm::tap) {
+internal fun TheBoard(state: UiState, vm: GameViewModel, modifier: Modifier) {
     val g = state.game ?: return
     val preview = state.preview
     val report = state.report
     val board = preview?.board ?: g.board
     val look = state.look.takeIf { preview == null && state.selected == null }
+    // 상대가 다음에 둘 것으로 보이는 수. 내 차례에는 노리는 수, 내가 둔 뒤에는 그 응수다.
+    val rival = when (state.phase) {
+        Phase.USER_TURN -> state.threat?.move ?: state.plan
+        Phase.AI_THINKING -> state.reply
+        else -> null
+    }.takeIf { preview == null && (state.settings.showRival || look == Look.THREAT) }
     BoardView(
         board = board,
         viewer = state.active.side,
@@ -180,14 +190,14 @@ internal fun TheBoard(state: UiState, vm: GameViewModel, modifier: Modifier, onT
             else -> emptyList()
         }.filter { board[it] != null },
         arrows = buildList {
+            rival?.let { add(Arrow(it, BoardColors.threat)) }
             when (look) {
-                Look.THREAT -> (state.threat?.move ?: state.plan)?.let { add(Arrow(it, BoardColors.threat)) }
                 Look.MOVE -> report?.let { add(Arrow(it.best, BoardColors.advice)) }
                 Look.REVIEW -> report?.let { r -> r.threatMove?.let { add(Arrow(it, BoardColors.threat)) }; add(Arrow(r.best, BoardColors.advice)) }
-                null -> {}
+                Look.THREAT, null -> {}
             }
         },
-        onTap = onTap,
+        onTap = vm::tap,
         modifier = modifier,
         onLand = vm::landed,
     )
@@ -207,6 +217,7 @@ private fun Strip(state: UiState, mine: Boolean) {
             mine && state.phase == Phase.USER_TURN && g.inCheck -> Note("장군")
             mine -> state.lastGrade?.let { GradeBadge(it) }
             g.lastMove?.isPass == true && g.turn == me -> Note("한 수 쉼")
+            else -> Text(state.active.rank.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -216,86 +227,60 @@ private fun Note(text: String) = Text(text, style = MaterialTheme.typography.lab
 
 // ---------------------------------------------------------------- 잠깐 떠 있는 말과 단추
 
-/** 화면 아래에 뜨는 것들. 평소에는 둥근 단추 하나만 있다. */
+/** 화면 아래의 단추와 그 위에 잠깐 뜨는 말. 실수를 짚는 말은 어떻게 할지 고를 때까지 남는다. */
 @Composable
-private fun BoxScope.Floating(state: UiState, vm: GameViewModel, tray: Boolean, setTray: (Boolean) -> Unit, room: Dp, onAsk: (Ask) -> Unit) {
-    LaunchedEffect(tray, state.phase) { if (tray) { delay(TRAY_MS); setTray(false) } }
+private fun BoxScope.Floating(state: UiState, vm: GameViewModel, room: Dp, onAsk: (Ask) -> Unit) {
     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        val item = state.toast?.let { id -> state.chat.firstOrNull { it.id == id } }
+        val fault = if (state.phase == Phase.REVIEW) state.chat.lastOrNull { it is ChatItem.Coached && it.report === state.report } else null
+        val item = state.toast?.let { id -> state.chat.firstOrNull { it.id == id } } ?: fault
         // 사라지는 동안에도 내용이 남아 있어야 한다.
         var last by remember { mutableStateOf(item) }
         if (item != null) SideEffect { last = item }
         if (state.engineError != null) Failure(state.engineError, vm)
-        else AnimatedVisibility(item != null && !tray, enter = fadeIn() + slideInVertically { it / 3 }, exit = fadeOut() + slideOutVertically { it / 3 }) {
-            (item ?: last)?.let { Toast(it, state, vm, room) }
+        else AnimatedVisibility(item != null, enter = fadeIn() + slideInVertically { it / 3 }, exit = fadeOut() + slideOutVertically { it / 3 }) {
+            (item ?: last)?.let { Toast(it, state, vm, room, stays = it.id == fault?.id) }
         }
-        val kind = when {
-            state.phase == Phase.REVIEW -> 2
-            tray && state.preview == null -> 1
-            else -> 0
-        }
-        AnimatedContent(kind, label = "단추", contentAlignment = Alignment.BottomCenter) {
-            Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), Alignment.Center) {
-                when (it) {
-                    2 -> ReviewRow(state, vm)
-                    1 -> Tray(state, vm, onAsk) { setTray(false) }
-                    else -> CoachButton(state, vm) { setTray(true) }
-                }
-            }
+        AnimatedContent(state.phase == Phase.REVIEW, label = "단추", contentAlignment = Alignment.BottomCenter) { review ->
+            if (review) ReviewRow(state, vm) else Dock(state, vm, onAsk)
         }
     }
 }
 
-/** 단추를 꺼내 두는 시간 */
-private const val TRAY_MS = 8_000L
-
+/** 늘 보이는 단추. 지금 쓸 수 없는 것은 흐리게 둔다. */
 @Composable
-private fun CoachButton(state: UiState, vm: GameViewModel, onOpen: () -> Unit) {
-    val c = MaterialTheme.colorScheme
-    val showing = state.preview != null
-    Box(contentAlignment = Alignment.Center) {
-        FilledIconButton(if (showing) vm::stopPreview else onOpen, Modifier.size(52.dp), shape = CircleShape,
-            colors = IconButtonDefaults.filledIconButtonColors(containerColor = c.surfaceContainer, contentColor = c.primary)) {
-            Glyph(if (showing) R.drawable.ic_stop else R.drawable.ic_hint, if (showing) "멈춤" else "코치")
+private fun Dock(state: UiState, vm: GameViewModel, onAsk: (Ask) -> Unit) {
+    val mine = state.phase == Phase.USER_TURN
+    Column(Modifier.widthIn(max = 480.dp).height(DOCK).padding(vertical = 4.dp), Arrangement.SpaceBetween) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Question("어디에 둘까?", BoardColors.advice, mine, state.wanted == Look.MOVE) { vm.advise(Look.MOVE) }
+            Question("상대 노림수는?", BoardColors.threat, mine, state.wanted == Look.THREAT) { vm.advise(Look.THREAT) }
         }
-        if (state.wanted != null) CircularProgressIndicator(Modifier.size(52.dp), strokeWidth = 3.dp)
-    }
-}
-
-/** 지금 쓸 수 있는 단추만 모아 보여 준다. */
-@Composable
-private fun Tray(state: UiState, vm: GameViewModel, onAsk: (Ask) -> Unit, close: () -> Unit) {
-    Surface(Modifier.widthIn(max = 480.dp).fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 6.dp) {
-        Column(Modifier.padding(10.dp), Arrangement.spacedBy(6.dp)) {
-            if (state.phase == Phase.USER_TURN) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Question("어디에 둘까?", BoardColors.advice) { close(); vm.advise(Look.MOVE) }
-                Question("상대 노림수는?", BoardColors.threat) { close(); vm.advise(Look.THREAT) }
-            }
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
-                if (vm.canUndo) Small(R.drawable.ic_undo, "무르기") { close(); vm.undo() }
-                if (vm.canPass) Small(R.drawable.ic_pause, "한 수 쉬기") { close(); onAsk(Ask.PASS) }
-                if (state.report != null) Small(R.drawable.ic_play, "수순 보기") { close(); vm.togglePreview() }
-                Small(R.drawable.ic_chat, "대화") { close(); vm.setChat(true) }
-                if (state.settings.voiceOn) Small(R.drawable.ic_mic, "말로 두기") { close(); vm.setVoice(true) }
-            }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
+            Small(R.drawable.ic_undo, "무르기", vm.canUndo, vm::undo)
+            Small(R.drawable.ic_pause, "한 수 쉬기", vm.canPass) { onAsk(Ask.PASS) }
+            if (state.preview != null) Small(R.drawable.ic_stop, "멈춤", true, vm::stopPreview)
+            else Small(R.drawable.ic_play, "수순 보기", state.report != null, vm::togglePreview)
+            Small(R.drawable.ic_chat, "대화", true) { vm.setChat(true) }
+            if (state.settings.voiceOn) Small(R.drawable.ic_mic, "말로 두기", true) { vm.setVoice(true) }
         }
     }
 }
 
 /** 판에 그려질 화살표와 같은 색의 표시가 붙은 물음 */
 @Composable
-private fun RowScope.Question(text: String, color: Color, onClick: () -> Unit) {
-    Surface(onClick, Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(16.dp), color = color.copy(alpha = 0.12f)) {
+private fun RowScope.Question(text: String, color: Color, enabled: Boolean, waiting: Boolean, onClick: () -> Unit) {
+    Surface(onClick, Modifier.weight(1f).height(46.dp).alpha(if (enabled) 1f else 0.45f), enabled, RoundedCornerShape(16.dp), color.copy(alpha = 0.12f)) {
         Row(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterVertically) {
-            Box(Modifier.width(14.dp).height(5.dp).clip(CircleShape).background(color))
+            if (waiting) CircularProgressIndicator(Modifier.size(14.dp), color, strokeWidth = 2.dp)
+            else Box(Modifier.width(14.dp).height(5.dp).clip(CircleShape).background(color))
             Text("  $text", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }
 }
 
 @Composable
-private fun Small(icon: Int, label: String, onClick: () -> Unit) {
-    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+private fun Small(icon: Int, label: String, enabled: Boolean, onClick: () -> Unit) {
+    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled, onClick = onClick).alpha(if (enabled) 1f else 0.35f).padding(horizontal = 8.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Glyph(icon, null, Modifier.size(22.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
@@ -306,7 +291,7 @@ private fun Small(icon: Int, label: String, onClick: () -> Unit) {
 private fun ReviewRow(state: UiState, vm: GameViewModel) {
     val showing = state.preview != null
     val c = MaterialTheme.colorScheme
-    Row(Modifier.widthIn(max = 480.dp).fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+    Row(Modifier.widthIn(max = 480.dp).fillMaxWidth().height(REVIEW_DOCK), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         IconTap(R.drawable.ic_chat, "대화") { vm.setChat(true) }
         IconTap(if (showing) R.drawable.ic_stop else R.drawable.ic_play, if (showing) "멈춤" else "수순 보기", onClick = vm::togglePreview)
         FilledTonalButton(vm::keepMove, Modifier.weight(1f).height(46.dp), shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.surfaceContainer)) { Text("그대로") }
@@ -315,21 +300,26 @@ private fun ReviewRow(state: UiState, vm: GameViewModel) {
 }
 
 @Composable
-private fun Toast(item: ChatItem, state: UiState, vm: GameViewModel, room: Dp) {
-    var open by remember(item.id) { mutableStateOf(false) }
+private fun Toast(item: ChatItem, state: UiState, vm: GameViewModel, room: Dp, stays: Boolean) {
+    // 실수를 짚을 때는 까닭까지 바로 읽을 수 있게 펼쳐 둔다.
+    var open by remember(item.id) { mutableStateOf(stays && room >= 120.dp) }
     Surface(Modifier.widthIn(max = 560.dp).fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, RoundedCornerShape(18.dp), MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 6.dp) {
         Row(Modifier.heightIn(max = room)) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, top = 12.dp, bottom = 12.dp)) {
                 if (item is ChatItem.Coached && !open) Row(verticalAlignment = Alignment.CenterVertically) {
                     Headline(item.report, item.explanation, Modifier.weight(1f))
-                    Text("왜?", Modifier.clip(CircleShape).clickable { open = true; vm.holdToast() }.padding(horizontal = 12.dp, vertical = 4.dp),
-                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Fold("왜?") { open = true; vm.holdToast() }
                 } else ChatRow(item, state)
             }
-            IconTap(R.drawable.ic_close, "숨기기", onClick = vm::hideToast)
+            if (!stays) IconTap(R.drawable.ic_close, "숨기기", onClick = vm::hideToast)
+            else if (open) Box(Modifier.padding(top = 10.dp)) { Fold("접기") { open = false } }
         }
     }
 }
+
+@Composable
+private fun Fold(text: String, onClick: () -> Unit) = Text(text, Modifier.clip(CircleShape).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 4.dp),
+    color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
 
 @Composable
 private fun Failure(message: String, vm: GameViewModel) =
@@ -407,7 +397,7 @@ private fun ExplanationCard(r: CoachReport, e: Explanation, state: UiState, now:
         Row(verticalAlignment = Alignment.CenterVertically) {
             val arrow = when {
                 !now -> null
-                i == 0 && state.look == Look.REVIEW && r.threatMove != null -> BoardColors.threat
+                i == 0 && (state.look == Look.REVIEW || state.settings.showRival) && r.threatMove != null -> BoardColors.threat
                 i == 1 && !r.best.isPass -> BoardColors.advice
                 else -> null
             }

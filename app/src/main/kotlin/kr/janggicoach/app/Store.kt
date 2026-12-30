@@ -7,6 +7,7 @@ import android.util.Base64
 import kr.janggicoach.core.CoachModel
 import kr.janggicoach.core.Difficulty
 import kr.janggicoach.core.Game
+import kr.janggicoach.core.Rank
 import kr.janggicoach.core.Setup
 import kr.janggicoach.core.Side
 import java.security.GeneralSecurityException
@@ -25,12 +26,15 @@ enum class LearnMode(val label: String) {
 
 data class GameConfig(
     val side: Side = Side.CHO,
-    val difficulty: Difficulty = Difficulty.BEGINNER,
+    val rank: Rank = Rank.of(Difficulty.BEGINNER),
     val mode: LearnMode = LearnMode.GUIDED,
     val mySetup: Setup = Setup.MA_SANG_SANG_MA,
     /** null이면 대국마다 무작위 */
     val aiSetup: Setup? = null,
-)
+) {
+    /** 해설의 눈높이 */
+    val difficulty: Difficulty get() = rank.difficulty
+}
 
 data class Settings(
     val hasKey: Boolean = false,
@@ -38,6 +42,8 @@ data class Settings(
     val sound: MoveSound = MoveSound.REAL,
     val soundOn: Boolean = true,
     val showWin: Boolean = true,
+    /** 상대가 다음에 둘 것으로 보이는 수를 늘 화살표로 보여 주는가 */
+    val showRival: Boolean = true,
     /** 말로 두기 기능을 꺼내 놓았는가 */
     val voiceOn: Boolean = false,
     /** 음성 전용 화면으로 두는가 */
@@ -59,12 +65,13 @@ class Store(context: Context, private val secret: SecretBox) {
             // 1.3까지는 끈 상태를 소리 이름 "OFF"로 저장했다.
             soundOn = prefs.getBoolean("soundOn", prefs.getString("sound", null) != "OFF"),
             showWin = prefs.getBoolean("showWin", true),
+            showRival = prefs.getBoolean("showRival", true),
             voiceOn = prefs.getBoolean("voiceOn", false),
             voice = prefs.getBoolean("voiceOn", false) && prefs.getBoolean("voice", false),
         )
         set(v) = prefs.edit().putString("coachModel", v.model.name)
             .putString("sound", v.sound.name).putBoolean("soundOn", v.soundOn)
-            .putBoolean("showWin", v.showWin).putBoolean("voiceOn", v.voiceOn).putBoolean("voice", v.voice).apply()
+            .putBoolean("showWin", v.showWin).putBoolean("showRival", v.showRival).putBoolean("voiceOn", v.voiceOn).putBoolean("voice", v.voice).apply()
 
     /** 휴대폰의 보안 저장소 키로 암호화해 저장한다. */
     var apiKey: String?
@@ -85,14 +92,15 @@ class Store(context: Context, private val secret: SecretBox) {
 
     private fun readConfig(at: String) = GameConfig(
         side = enumOr(prefs.getString(at + "side", null), Side.CHO),
-        difficulty = enumOr(prefs.getString(at + "difficulty", null), Difficulty.BEGINNER),
+        // 2.1까지는 네 단계 난이도로 저장했다.
+        rank = prefs.getInt(at + "rank", -1).takeIf { it in 0..Rank.MAX }?.let(::Rank) ?: Rank.of(enumOr(prefs.getString(at + "difficulty", null), Difficulty.BEGINNER)),
         mode = enumOr(prefs.getString(at + "mode", null), LearnMode.GUIDED),
         mySetup = enumOr(prefs.getString(at + "mySetup", null), Setup.MA_SANG_SANG_MA),
         aiSetup = prefs.getString(at + "aiSetup", null)?.let { n -> Setup.entries.firstOrNull { it.name == n } },
     )
 
     private fun writeConfig(at: String, v: GameConfig) = prefs.edit()
-        .putString(at + "side", v.side.name).putString(at + "difficulty", v.difficulty.name).putString(at + "mode", v.mode.name)
+        .putString(at + "side", v.side.name).putInt(at + "rank", v.rank.step).putString(at + "mode", v.mode.name)
         .putString(at + "mySetup", v.mySetup.name).putString(at + "aiSetup", v.aiSetup?.name).apply()
 
     fun saveGame(g: Game?) {

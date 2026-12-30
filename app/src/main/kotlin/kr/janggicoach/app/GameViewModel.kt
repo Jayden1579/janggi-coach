@@ -110,6 +110,8 @@ data class UiState(
     val threat: Threat? = null,
     /** 큰 위협이 없을 때 상대가 두고 싶어 하는 수 */
     val plan: Move? = null,
+    /** 내가 둔 수에 상대가 할 것으로 보이는 응수 */
+    val reply: Move? = null,
     /** 잠깐 떠 있는 말. [chat]의 번호 */
     val toast: Long? = null,
     /** 대화 칸을 펼쳤는가 */
@@ -149,6 +151,8 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 실수를 복기하는 중일 때, 그 수를 두기 전의 분석 */
     private var reviewed: Analysis? = null
+    /** 방금 둔 내 수에 대한 예상 응수 */
+    private var expected: Move? = null
     /** 내가 둔 뒤의 승리 확률. 몇 번째 수인지로 찾는다. */
     private val wins = HashMap<Int, Double>()
     private var talk: CoachChat? = null
@@ -197,6 +201,8 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         quiet()
         setSettings(s.settings.copy(voiceOn = !s.settings.voiceOn, voice = false))
     }
+
+    fun toggleRival() = setSettings(s.settings.copy(showRival = !s.settings.showRival))
 
     fun toggleWin() = setSettings(s.settings.copy(showWin = !s.settings.showWin))
 
@@ -320,8 +326,8 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         advance(g)
     }
 
-    /** [g]를 현재 국면으로 삼고 차례에 맞는 다음 단계를 시작한다. */
-    private fun advance(g: Game) {
+    /** [g]를 현재 국면으로 삼고 차례에 맞는 다음 단계를 시작한다. [reply]는 상대가 할 것으로 보이는 응수 */
+    private fun advance(g: Game, reply: Move? = null) {
         stopAll()
         reviewed = null
         ready = null
@@ -330,7 +336,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 game = g, result = over, resultDismissed = false, selected = null, targets = emptyList(), report = null, explanation = null,
-                explaining = false, coachNote = null, analysed = false, wanted = null, look = null, threat = null, plan = null, engineError = null,
+                explaining = false, coachNote = null, analysed = false, wanted = null, look = null, threat = null, plan = null, reply = reply, engineError = null,
                 win = over?.let { r -> if (r.winner == it.active.side) 1.0 else 0.0 } ?: it.win,
                 phase = when { over != null -> Phase.OVER; g.turn == it.active.side -> Phase.USER_TURN; else -> Phase.AI_THINKING },
             )
@@ -364,8 +370,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private fun startAiTurn(g: Game) {
         turnJob = viewModelScope.launch {
             val started = System.currentTimeMillis()
-            val m = guard { withContext(Dispatchers.IO) { engines.opponent.chooseMove(g, s.active.difficulty) } } ?: return@launch
-            delay((MIN_AI_MS - (System.currentTimeMillis() - started)).coerceAtLeast(0))
+            val m = guard { withContext(Dispatchers.IO) { engines.opponent.chooseMove(g, s.active.rank) } } ?: return@launch
+            // 예상한 응수를 볼 틈을 준다.
+            val least = if (s.settings.showRival && s.reply != null) SHOW_REPLY_MS else MIN_AI_MS
+            delay((least - (System.currentTimeMillis() - started)).coerceAtLeast(0))
             say { ChatItem.Moved(it, false, Tactics(s.active.side).describe(g.board, m)) }
             advance(g.play(m))
         }
@@ -412,7 +420,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         wins.remove(next.ply)
         say { ChatItem.Moved(it, true, Tactics(s.active.side).describe(g.board, m)) }
         _state.update {
-            it.copy(myShift = null, rivalShift = null, game = next, phase = Phase.CHECKING, selected = null, targets = emptyList(), report = null, explanation = null, explaining = false, coachNote = null, lastGrade = null, look = null, wanted = null, threat = null, plan = null)
+            it.copy(myShift = null, rivalShift = null, game = next, phase = Phase.CHECKING, selected = null, targets = emptyList(), report = null, explanation = null, explaining = false, coachNote = null, lastGrade = null, look = null, wanted = null, threat = null, plan = null, reply = null)
         }
         next.result?.let { r ->
             // 승부를 끝낸 수는 엔진에 묻지 않아도 평가할 수 있다.
@@ -426,11 +434,13 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             val review = a?.let { guard { withContext(Dispatchers.IO) { coach.review(it, m, REVIEW_MS, s.active.difficulty, wins[g.ply - 1]) } } }
             val report = review?.report
             if (review != null) judged(next, review.shift, review.grade)
+            val reply = if (a != null && m == a.best.pv.first()) a.best.pv.getOrNull(1) else review?.reply?.pv?.first()
+            expected = reply?.takeIf { !it.isPass && next.board.isLegal(it, next.turn) }
             if (report != null) {
                 reviewed = a
                 _state.update { it.copy(phase = Phase.REVIEW) }
                 present(report)
-            } else advance(next)
+            } else advance(next, expected)
         }
     }
 
@@ -445,7 +455,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 실수 해설을 본 뒤 그대로 진행한다. */
-    fun keepMove() { if (s.phase == Phase.REVIEW) s.game?.let(::advance) }
+    fun keepMove() { if (s.phase == Phase.REVIEW) s.game?.let { advance(it, expected) } }
 
     val canUndo: Boolean
         get() = s.game?.let { g ->
@@ -688,5 +698,6 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         const val ANALYSE_MS = 1500
         const val REVIEW_MS = 800
         const val MIN_AI_MS = 700L
+        const val SHOW_REPLY_MS = 1500L
     }
 }

@@ -20,5 +20,6 @@ tasks.test {
     systemProperty("engine.exe", rootProject.file(".dl/win/fairy.exe").absolutePath)
     systemProperty("engine.nnue", rootProject.file(".dl/nnue/janggi-85de3dae670a.nnue").absolutePath)
     System.getenv("JANGGI_KEY_FILE")?.let { environment("JANGGI_KEY_FILE", it) }
+    System.getenv("JANGGI_RANKS")?.let { environment("JANGGI_RANKS", it) }
     testLogging { showStandardStreams = true; events("failed", "skipped") }
 }
